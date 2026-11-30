@@ -43,12 +43,22 @@ type FreightTerminalAnalysis struct {
 	Reason    string `json:"reason"`
 }
 type FreightAnalysis struct {
-	Terminals  []FreightTerminalAnalysis `json:"terminals"`
-	catchments map[int]int
+	NextPositions map[int]int               `json:"nextPositions,omitempty"`
+	Terminals     []FreightTerminalAnalysis `json:"terminals"`
+	catchments    map[int]int
 }
 
 func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
-	out := &FreightAnalysis{}
+	out := &FreightAnalysis{NextPositions: map[int]int{}}
+	if w.Freight != nil {
+		for _, o := range w.Freight.Orders {
+			position := len(o.Path) - 1 - o.Remaining
+			if freightRouteOpen(w, a, o) {
+				position = freightNextPosition(w, o)
+			}
+			out.NextPositions[o.ID] = position
+		}
+	}
 	for i, t := range w.Tiles {
 		if t.Building == "freightTerminal" {
 			out.Terminals = append(out.Terminals, FreightTerminalAnalysis{Tile: i, Reason: a.Status[i].Reason})
@@ -169,16 +179,9 @@ func AdvanceFreight(w *World, a *Analysis) *FreightReport {
 	unloaded := r.handled
 	pending := make([]FreightOrder, 0, len(w.Freight.Orders))
 	for _, order := range w.Freight.Orders {
-		st := a.Status[order.To]
-		order.Blocked = st == nil || !st.Active
-		for _, cell := range order.Path {
-			if w.Tiles[cell].Track != "rail" {
-				order.Blocked = true
-				break
-			}
-		}
+		order.Blocked = !freightRouteOpen(w, a, order)
 		if !order.Blocked {
-			order.Remaining = maxInt(0, order.Remaining-freightSpeed)
+			order.Remaining = len(order.Path) - 1 - freightNextPosition(w, order)
 		}
 		if !order.Blocked && order.Remaining == 0 {
 			amount := math.Min(order.Amount, math.Min(freightThroughput-unloaded[order.To], freightStorage-w.Tiles[order.To].CargoGoods))

@@ -252,6 +252,8 @@ function adjacentCoords(x, y) {
   return out;
 }
 
+const isLevelCrossing = t => t?.terrain === 'land' && isLocalFront(t.road) && ['rail', 'lrt'].includes(t.track);
+
 function maxSlopeClient(x, y) {
   const t = at(world, x, y);
   if (!t) return 0;
@@ -286,9 +288,10 @@ function previewPlacement(x, y, kind) {
     if (!t) return null;
     if (t.building || t.partOf) return { ok: false, reason: 'Clear building first', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.road === kind) return { ok: false, noOp: true, reason: 'Already built', blockedCells: [], fw: 1, fh: 1 };
-    if (t.track && t.track !== 'metro' && t.track !== 'tram') return { ok: false, reason: 'Reserved railway occupies tile', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (['rail', 'lrt'].includes(t.track) && (kind === 'highway' || t.terrain === 'water')) return { ok: false, reason: 'Surface crossing needs a local road on dry land', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.track === 'tram' && kind === 'highway') return { ok: false, reason: 'Expressways cannot hold tram tracks', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.terrain !== 'water' && maxSlopeClient(x, y) > 1) return { ok: false, reason: 'Slope too steep (>1 level)', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (['rail', 'lrt'].includes(t.track) && !t.road) tip = 'Level crossing: +$50 works, +$0.40/month; road/rail waits apply';
     if (t.terrain === 'water') tip = 'Builds bridge over waterway';
     return { ok: true, reason: '', tip, blockedCells: [], fw: 1, fh: 1 };
   }
@@ -298,7 +301,9 @@ function previewPlacement(x, y, kind) {
     if (t.track === kind) return { ok: false, noOp: true, reason: 'Track already here', blockedCells: [], fw: 1, fh: 1 };
     if (t.track) return { ok: false, reason: 'Another track occupies tile', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (kind === 'tram' && !isLocalFront(t.road)) return { ok: false, reason: 'Needs local road, bike avenue or bus lane', blockedCells: [[x, y]], fw: 1, fh: 1 };
-    if (kind !== 'metro' && kind !== 'tram' && (t.building || t.partOf || t.road)) return { ok: false, reason: 'Rail/LRT cannot cross roads or buildings', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (kind !== 'metro' && kind !== 'tram' && (t.building || t.partOf)) return { ok: false, reason: 'Clear the building for surface rail', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (['rail', 'lrt'].includes(kind) && t.road && (!isLocalFront(t.road) || t.terrain === 'water')) return {ok:false, reason:'Surface crossing needs a local road on dry land', blockedCells:[[x,y]], fw:1, fh:1};
+    if (['rail', 'lrt'].includes(kind) && isLocalFront(t.road)) tip = 'Level crossing: +$50 works, +$0.40/month; road/rail waits apply';
     if (kind !== 'metro' && t.terrain !== 'water' && maxSlopeClient(x, y) > 1) return { ok: false, reason: 'Slope too steep (>1 level)', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.terrain === 'water' && kind !== 'metro') tip = 'Builds bridge over waterway';
     return { ok: true, reason: '', tip, blockedCells: [], fw: 1, fh: 1 };
@@ -479,7 +484,7 @@ function freightPanel() {
   const orders = world.freight?.orders || [];
   if (!terminals.length && !orders.length) return '';
   const r = world.last.freight;
-  let text = '<h3>Freight railway</h3><p class="description">Terminals serve the nearest factories and shops by road. Source output loads onto heavy rail; cargo moves 24 track cells per month, then supplies destination shops. Each terminal handles 12 goods/month and stores 48.</p>';
+  let text = '<h3>Freight railway</h3><p class="description">Terminals serve the nearest factories and shops by road. Source output loads onto heavy rail; cargo moves up to 24 track cells per month, then supplies destination shops. Each terminal handles 12 goods/month and stores 48.</p>';
   if (r) text += metric('Loaded / unloaded · last month', `${fmt(r.loaded)} / ${fmt(r.unloaded)}`) + metric('Shop goods: rail / road pool', `${fmt(r.railSales)} / ${fmt(r.roadSales)}`) + metric('Train dispatch cost · last month', '$' + fmt(r.operatingCost));
   for (const {t, i} of terminals) {
     const info = analysis.freight?.terminals.find(f => f.tile === i);
@@ -903,7 +908,7 @@ function renderPanel() {
     preview();
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> cannot cross roads — use underground <b>Metro</b> to pass beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1049,6 +1054,7 @@ function renderInspector() {
   $('inspector').innerHTML = `<b>${escHtml(name)}</b> · (${selected % SIZE}, ${Math.floor(selected / SIZE)}) · Elev ${elev}` +
     (rawTile.partOf ? ` (part of ${anchor % SIZE}, ${Math.floor(anchor / SIZE)})` : '') +
     (isBridge ? '<br>Bridge over navigable waterway (ferries pass beneath)' : '') +
+    (isLevelCrossing(rawTile) ? '<br>Level crossing: +$0.40/month · road wait 1.5 min · rail wait 0.75 min · freight uses 4 extra movement units. Bulldoze removes track first, retaining the road.' : '') +
     (rawTile.surface ? `<br>Surface: ${rawTile.surface === 'pond' ? 'Decorative pond (not a reservoir)' : escHtml(rawTile.surface)}` : '') +
     (rawTile.track ? '<br>Track: ' + escHtml(TOOLS[rawTile.track].name) : '') +
     (rawTile.road ? '<br>Street: ' + escHtml(TOOLS[rawTile.road].name) : '') +
@@ -1520,6 +1526,11 @@ function draw(now) {
         }
         ctx.setLineDash([]);
       }
+      if (isLevelCrossing(t)) {
+        ctx.strokeStyle = '#fff2d4'; ctx.lineWidth = Math.max(2, zoom * 0.09);
+        ctx.beginPath(); ctx.moveTo(px + zoom*.16, py + zoom*.16); ctx.lineTo(px + zoom*.35, py + zoom*.35); ctx.moveTo(px + zoom*.35, py + zoom*.16); ctx.lineTo(px + zoom*.16, py + zoom*.35); ctx.stroke();
+        ctx.fillStyle = '#e36c5d'; ctx.fillRect(px + zoom*.67, py + zoom*.17, zoom*.19, zoom*.09);
+      }
       if (overlay === 'roads' && t.road) {
         const g = analysis.groups[analysis.roadLabels[idx]];
         ctx.fillStyle = g?.external ? '#8fef9e66' : '#f6ae6a66';
@@ -1752,7 +1763,8 @@ function draw(now) {
   for (const cargo of world.freight?.orders || []) {
     const held = cargo.blocked || !analysis.status.get(cargo.to)?.active || cargo.path.some(i => world.tiles[i].track !== 'rail');
     const traveled = Math.max(0, cargo.path.length - 1 - cargo.remaining);
-    const phase = Math.min(cargo.path.length - 1, traveled + (held ? 0 : Math.max(0, Math.min(1, visualClock - world.month)) * 24));
+    const next = analysis.freight?.nextPositions?.[cargo.id] ?? traveled;
+    const phase = Math.min(cargo.path.length - 1, traveled + (held ? 0 : Math.max(0, Math.min(1, visualClock - world.month)) * (next - traveled)));
     vehicle(cargo.path, phase, held ? '#e67360' : '#f4be66', 1.7);
   }
   for (const d of world.last.civic?.dispatches || []) {

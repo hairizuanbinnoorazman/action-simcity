@@ -139,11 +139,11 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 			if !IsRoad(r) {
 				continue
 			}
-			step := 1.0
+			step := 1.0 + roadCrossingWait(w.Tiles[j])
 			if r == "busLane" {
-				step = 0.55
+				step = 0.55 + roadCrossingWait(w.Tiles[j])
 			} else if r == "highway" {
-				step = 0.75
+				step = 0.75 + roadCrossingWait(w.Tiles[j])
 			}
 			nd := cur.cost + step
 			if nd < dist[j] {
@@ -221,7 +221,7 @@ func CompleteLine(w *World, mode string, stations []int) Line {
 		} else {
 			line.Path = append(line.Path, p[1:]...)
 		}
-		duration += float64(maxInt(0, len(p)-1))*model.minutes + 1
+		duration += railLegMinutes(w, p, mode)
 	}
 	line.Length = len(line.Path)
 	line.RoundTripMinutes = math.Max(2, 2*duration)
@@ -271,14 +271,7 @@ func CompleteBusLine(w *World, stops []int) Line {
 	model := modes[mode]
 	duration := 0.0
 	for _, leg := range legs {
-		for _, c := range leg.Path[1:] {
-			if w.Tiles[c].Road == "busLane" {
-				duration += modes["brt"].minutes
-			} else {
-				duration += modes["bus"].minutes
-			}
-		}
-		duration += 0.8
+		duration += busLegMinutes(w, leg.Path)
 	}
 	rel := model.reliability
 	if totalCells > 0 {
@@ -442,16 +435,11 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 			for _, leg := range l.Legs {
 				cost := 0.0
 				if l.Mode == "bus" || l.Mode == "brt" {
-					for _, c := range leg.Path[1:] {
-						if w.Tiles[c].Road == "busLane" {
-							cost += modes["brt"].minutes
-						} else {
-							cost += modes["bus"].minutes
-						}
-					}
-					cost += 0.8
-				} else {
+					cost = busLegMinutes(w, leg.Path)
+				} else if l.Mode == "ferry" {
 					cost = float64(maxInt(0, len(leg.Path)-1))*modes[l.Mode].minutes + 1
+				} else {
+					cost = railLegMinutes(w, leg.Path, l.Mode)
 				}
 				add(onboard[leg.From], onboard[leg.To], cost, &ride{l.ID, leg.Path}, "")
 				reversed := append([]int{}, leg.Path...)
@@ -522,7 +510,7 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 		if i < Count {
 			for _, j := range Adjacent(i) {
 				if IsRoad(w.Tiles[j].Road) && (mode == "car" || w.Tiles[j].Road != "highway") {
-					next = append(next, routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road)) / 2})
+					next = append(next, routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road) + roadCrossingWait(w.Tiles[i]) + roadCrossingWait(w.Tiles[j])) / 2})
 				}
 			}
 		}

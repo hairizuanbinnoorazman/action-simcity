@@ -184,7 +184,7 @@ func ValidateWorld(w *World) error {
 		if t.Track == "tram" && !Front(t.Road) {
 			return bad("tram road")
 		}
-		if t.Track != "" && t.Track != "metro" && t.Track != "tram" && t.Road != "" {
+		if t.Track != "" && t.Track != "metro" && t.Track != "tram" && t.Road != "" && !LevelCrossing(*t) {
 			return bad("reserved rail corridor")
 		}
 		if t.Pop < 0 || t.Pop > 100 || t.Pop > 0 && t.Building != "home" {

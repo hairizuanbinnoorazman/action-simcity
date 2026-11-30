@@ -17,6 +17,9 @@ func Step(w *World) *Analysis {
 		if t.Road != "" {
 			upkeep += catalog.Tools[string(t.Road)].Upkeep
 		}
+		if LevelCrossing(*t) {
+			upkeep += crossingUpkeep
+		}
 		if t.Track != "" {
 			upkeep += catalog.Tools[string(t.Track)].Upkeep
 		}

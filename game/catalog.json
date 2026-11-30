@@ -38,7 +38,7 @@
       "upkeep": 0.3,
       "kind": "track",
       "color": "#e8b56a",
-      "hint": "Reserved surface track (cannot cross roads — use Metro under streets). Place Rail stations for passengers or Freight terminals near factories and shops for cargo."
+      "hint": "Surface railway. Dry-land local-road crossings add $50 works, $0.40/month and route waits; no expressway crossings. Place Rail stations for passengers or Freight terminals near factories and shops for cargo."
     },
     "metro": {
       "name": "Metro",
@@ -54,7 +54,7 @@
       "upkeep": 0.3,
       "kind": "track",
       "color": "#71c5ed",
-      "hint": "Reserved light-rail track (cannot cross roads — use Metro under streets). Needs two LRT stations."
+      "hint": "Light railway with dry-land local-road crossings (+$50 works and route waits); no expressway crossings. Needs two LRT stations."
     },
     "tram": {
       "name": "Street tram",
@@ -273,7 +273,7 @@
       "color": "#e8b56a",
       "mode": "rail",
       "sector": "transport",
-      "hint": "Place beside railway AND a local road. Two connected stations activate a service."
+      "hint": "Place beside railway AND a local road supplied with power, water and sewer. Two supplied, connected stations activate a service."
     },
     "stationMetro": {
       "name": "Metro station",
@@ -282,7 +282,7 @@
       "color": "#b09ef3",
       "mode": "metro",
       "sector": "transport",
-      "hint": "Place beside metro track AND a local road."
+      "hint": "Place beside metro track AND a local road supplied with power, water and sewer. Two supplied, connected stops activate a service."
     },
     "stationLrt": {
       "name": "LRT station",
@@ -291,7 +291,7 @@
       "color": "#71c5ed",
       "mode": "lrt",
       "sector": "transport",
-      "hint": "Place beside LRT track AND a local road."
+      "hint": "Place beside LRT track AND a local road supplied with power, water and sewer. Two supplied, connected stops activate a service."
     },
     "stationTram": {
       "name": "Tram stop",
@@ -300,7 +300,7 @@
       "color": "#ed91b7",
       "mode": "tram",
       "sector": "transport",
-      "hint": "Place beside embedded tram track AND a local road."
+      "hint": "Place beside embedded tram track AND a local road supplied with power, water and sewer. Two supplied, connected stops activate a service."
     },
     "hotel": {
       "name": "Hotel",
@@ -501,7 +501,7 @@
       "upkeep": 10,
       "color": "#d4a273",
       "sector": "transport",
-      "hint": "Place beside heavy railway and a supplied local road. Connect a factory terminal to a shop terminal: 48 goods storage, 12 goods/month handling, trains move 24 track tiles/month. Demolition salvages goods."
+      "hint": "Place beside heavy railway and a supplied local road. Connect a factory terminal to a shop terminal: 48 goods storage, 12 goods/month handling, trains move up to 24 track tiles/month. Demolition salvages goods."
     }
   },
   "groups": {

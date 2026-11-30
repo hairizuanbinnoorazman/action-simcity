@@ -363,6 +363,7 @@ func Build(w *World, x, y int, kind string) Result {
 		return success(def.Name + ": utility layer updated.")
 	}
 	if kind == "bulldoze" {
+		wasCrossing := LevelCrossing(*t)
 		if t.Building == "" && t.PartOf == 0 && t.Track == "" && t.Road == "" && t.Surface == "" {
 			return failure("Nothing to remove.")
 		}
@@ -450,6 +451,12 @@ func Build(w *World, x, y int, kind string) Result {
 			}
 		}
 		w.Money -= demolishCost
+		if wasCrossing {
+			if emergency {
+				return success("Track removed; road and underground utilities retained. Emergency demolition ($0).")
+			}
+			return success("Track removed; road and underground utilities retained.")
+		}
 		if emergency {
 			if w.Money < 0 {
 				return success("Emergency demolition ($0 while in debt). Underground utility layers are retained.")
@@ -469,8 +476,8 @@ func Build(w *World, x, y int, kind string) Result {
 		if t.Road == Key(kind) {
 			return failure("Already built.")
 		}
-		if t.Track != "" && t.Track != "metro" && t.Track != "tram" {
-			return failure("Reserved railway occupies this tile.")
+		if (t.Track == "rail" || t.Track == "lrt") && (kind == "highway" || t.Terrain == "water") {
+			return failure("Surface rail crossings require a local road on dry land; expressways and water need separate infrastructure.")
 		}
 		if t.Track == "tram" && kind == "highway" {
 			return failure("Expressways cannot contain tram tracks.")
@@ -485,8 +492,11 @@ func Build(w *World, x, y int, kind string) Result {
 		if kind == "tram" && !Front(t.Road) {
 			return failure("Street tram needs an existing local road, bike avenue or bus lane.")
 		}
-		if kind != "metro" && kind != "tram" && (t.Building != "" || t.PartOf > 0 || t.Road != "") {
-			return failure("Rail/LRT need a reserved corridor.")
+		if kind != "metro" && kind != "tram" && (t.Building != "" || t.PartOf > 0) {
+			return failure("Clear the building for the surface railway.")
+		}
+		if (kind == "rail" || kind == "lrt") && t.Road != "" && (!Front(t.Road) || t.Terrain == "water") {
+			return failure("Surface rail crossings require a local road on dry land; expressways and water need separate infrastructure.")
 		}
 		if gradeTooSteepForNetwork(w, x, y, kind) {
 			return failure("Slope too steep (>1 level) for railway/LRT grade. Flatten or smooth terrain first.")
@@ -533,10 +543,15 @@ func Build(w *World, x, y int, kind string) Result {
 			}
 		}
 	}
-	if w.Money < def.Cost {
-		return failure(fmt.Sprintf("Need $%.0f.", def.Cost))
+	extra := crossingExtraCost(*t, kind)
+	cost := def.Cost + extra
+	if w.Money < cost {
+		if extra > 0 {
+			return failure(fmt.Sprintf("Need $%.0f (including $50 crossing works).", cost))
+		}
+		return failure(fmt.Sprintf("Need $%.0f.", cost))
 	}
-	w.Money -= def.Cost
+	w.Money -= cost
 	switch def.Kind {
 	case "road":
 		t.Road = Key(kind)
@@ -599,6 +614,9 @@ func Build(w *World, x, y int, kind string) Result {
 		} else if kind == "ferryTerminal" && !hasLocal {
 			return success(def.Name + " built — connect an adjacent local road to activate.")
 		}
+	}
+	if LevelCrossing(*t) {
+		return success(def.Name + " level crossing built. Crossing waits apply to road and rail routes.")
 	}
 	return success(def.Name + " built.")
 }

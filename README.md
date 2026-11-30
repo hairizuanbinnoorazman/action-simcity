@@ -52,9 +52,9 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | Implemented | Current limits |
 | --- | --- |
 | 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
-| Local roads, bike avenues, dedicated Bus/BRT lanes, expressways and automatic bridges | No lane-level traffic physics, ramps, grade separation, congestion or collisions |
+| Local roads, bike avenues, dedicated Bus/BRT lanes, expressways, automatic bridges and dry-land local-road rail crossings | No lane-level traffic physics, ramps, grade separation, congestion or collisions |
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or road freight vehicles |
-| Freight terminals with nearest-road factory/shop catchments, reserved cargo, real rail paths, delayed delivery, terminal storage and track-cut recovery | Goods-only automatic dispatch, 24 cells/month, no freight signals or lane-level trucks; other city stocks remain pooled |
+| Freight terminals with nearest-road factory/shop catchments, reserved cargo, real rail paths, delayed delivery, terminal storage and track-cut recovery | Goods-only automatic dispatch, up to 24 cells/month, no freight signals or lane-level trucks; other city stocks remain pooled |
 | Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
 | Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Shared city inventories, monthly cohorts and no household wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
@@ -79,7 +79,9 @@ Workforce is currently a rounded 50% proxy per household; current workforce/jobs
 
 Schools provide up to 60 child places; children are a 20% proxy and education grows gradually. Police/fire cover up to 160/240 residents over at most 24 road steps. Funding (0–150%) and employed-worker share determine staffed capacity; engines require sufficient staff. Funding 0 leaves $2/month maintenance and standby utility use. Burglary/fire events use simple deterministic schedules; fire alerts precede destruction after three unresolved monthly updates. Education can accelerate research. These rules are early city gameplay, not complete demographic or emergency models.
 
-Freight terminals are under **Rail & Bus**. Place one beside a factory district and another beside shops; each needs a supplied local road and adjacent heavy railway. Connect the railway, then advance months. A terminal handles 12 goods/month and stores 48. Cargo travels 24 track cells/month; City guide shows loading, unloading, stored goods, rail-supplied versus road-pool sales, dispatch cost, and held cargo. Removing track holds shipments without losing stock; repairing the original corridor resumes them. Terminal demolition salvages its stored and incoming goods into available city stock. Reserved and stored goods cannot also be sold, exported or redirected from that pool. This is an initial goods logistics model; food freight, ports as rail destinations, path rerouting, shared passenger/freight capacity and detailed truck congestion remain unfinished.
+Surface Railway and LRT can cross local roads, bike avenues and bus lanes on dry land. Adding the second layer costs $50 extra and adds $0.40/month crossing upkeep; upgrading the road does not repeat that surcharge. Each crossing adds 1.5 modeled minutes to road trips and 0.75 to passenger rail trips, and consumes four extra freight movement units. Map markers and the inspector identify crossings. Bulldoze removes the track first and retains the road. Expressways and water cannot share a surface road/rail tile; metro remains an underground alternative. These are abstract grid junctions without orientation constraints, lane gates, train blocks or collision simulation.
+
+Freight terminals are under **Rail & Bus**. Place one beside a factory district and another beside shops; each needs a supplied local road and adjacent heavy railway. Connect the railway, then advance months. A terminal handles 12 goods/month and stores 48. Cargo travels up to 24 track cells/month; City guide shows loading, unloading, stored goods, rail-supplied versus road-pool sales, dispatch cost, and held cargo. Removing track holds shipments without losing stock; repairing the original corridor resumes them. Terminal demolition salvages its stored and incoming goods into available city stock. Reserved and stored goods cannot also be sold, exported or redirected from that pool. This is an initial goods logistics model; food freight, ports as rail destinations, path rerouting, shared passenger/freight capacity and detailed truck congestion remain unfinished.
 
 ## Verification
 
@@ -100,6 +102,7 @@ npm ci
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:crossings-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:backend-browser
 ```
 
