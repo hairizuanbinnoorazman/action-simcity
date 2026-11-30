@@ -428,10 +428,58 @@ func (h *routeHeap) pop() heapEntry {
 	*h = a[:n]
 	return v
 }
-func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree {
-	return makeRouteTreeReusing(w, a, mode, openJobs, routeTree{})
+
+type employerEntrance struct{ front, component int }
+type routeNetwork struct {
+	vehicleLinks, localLinks              []uint8
+	walkCosts, bikeCosts, carCosts, waits []float64
+	employers                             []employerEntrance
+	edges                                 map[int][]routeEdge
+	baseNodes, transitNodes               int
 }
-func makeRouteTreeReusing(w *World, a *Analysis, mode string, openJobs []int, tree routeTree) routeTree {
+
+// Infrastructure and service configuration are fixed during one allocation pass.
+// Employer eligibility is reapplied on each search; seat quotas stay in PlanTransport.
+func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
+	network := &routeNetwork{vehicleLinks: make([]uint8, Count), localLinks: make([]uint8, Count), walkCosts: make([]float64, Count), bikeCosts: make([]float64, Count), carCosts: make([]float64, Count), waits: make([]float64, Count)}
+	for i, t := range w.Tiles {
+		network.walkCosts[i] = 2
+		network.bikeCosts[i] = 1.6
+		if t.Road == "avenue" {
+			network.bikeCosts[i] = .5
+		}
+		network.carCosts[i] = .8
+		switch t.Road {
+		case "highway":
+			network.carCosts[i] = .3
+		case "ramp":
+			network.carCosts[i] = .65
+		case "busLane":
+			network.carCosts[i] = 1.2
+		}
+		network.waits[i] = roadCrossingWait(t)
+		// Match Adjacent's left/right/up/down order when shortest-path costs tie.
+		for d, delta := range [4]int{-1, 1, -Size, Size} {
+			j := i + delta
+			if !validTile(j) || (d == 0 && i%Size == 0) || (d == 1 && i%Size == Size-1) {
+				continue
+			}
+			if RoadConnection(t, w.Tiles[j]) {
+				network.vehicleLinks[i] |= 1 << d
+				if Front(w.Tiles[j].Road) {
+					network.localLinks[i] |= 1 << d
+				}
+			}
+		}
+		st := a.Status[i]
+		if st != nil && st.Active && JobCount(w, string(t.Building)) > 0 {
+			for _, f := range BuildingAdjacent(w, i) {
+				if Front(w.Tiles[f].Road) {
+					network.employers = append(network.employers, employerEntrance{f, st.Component})
+				}
+			}
+		}
+	}
 	stationIDs := []int{}
 	nodes := map[int]int{}
 	for _, l := range a.Lines {
@@ -442,46 +490,70 @@ func makeRouteTreeReusing(w *World, a *Analysis, mode string, openJobs []int, tr
 			}
 		}
 	}
-	nextNode := Count + len(stationIDs)
+	network.baseNodes = Count + len(stationIDs)
+	nextNode := network.baseNodes
 	edges := map[int][]routeEdge{}
 	add := func(from, to int, cost float64, r *ride, boarding string) {
 		edges[to] = append(edges[to], routeEdge{from, cost, r, boarding})
 	}
-	if mode == "walk" {
-		for _, s := range stationIDs {
-			for _, front := range BuildingAdjacent(w, s) {
-				if Front(w.Tiles[front].Road) {
-					add(nodes[s], front, 1, nil, "")
-					add(front, nodes[s], 1, nil, "")
-				}
+	for _, s := range stationIDs {
+		for _, front := range BuildingAdjacent(w, s) {
+			if Front(w.Tiles[front].Road) {
+				add(nodes[s], front, 1, nil, "")
+				add(front, nodes[s], 1, nil, "")
 			}
 		}
-		for _, l := range a.Lines {
-			if l.Fleet == 0 {
-				continue
-			}
-			onboard := map[int]int{}
-			for _, s := range l.Stations {
-				onboard[s] = nextNode
-				nextNode++
-				add(nodes[s], onboard[s], l.Headway/2+float64(l.Fare)*.5, nil, l.ID)
-				add(onboard[s], nodes[s], 0, nil, "")
-			}
-			for _, leg := range l.Legs {
-				cost := 0.0
-				if l.Mode == "bus" || l.Mode == "brt" {
-					cost = busLegMinutes(w, leg.Path)
-				} else if l.Mode == "ferry" {
-					cost = float64(maxInt(0, len(leg.Path)-1))*modes[l.Mode].minutes + 1
-				} else {
-					cost = railLegMinutes(w, leg.Path, l.Mode)
-				}
-				add(onboard[leg.From], onboard[leg.To], cost, &ride{l.ID, leg.Path}, "")
-				reversed := append([]int{}, leg.Path...)
-				reverseInts(reversed)
-				add(onboard[leg.To], onboard[leg.From], cost, &ride{l.ID, reversed}, "")
-			}
+	}
+	for _, l := range a.Lines {
+		if l.Fleet == 0 {
+			continue
 		}
+		onboard := map[int]int{}
+		for _, s := range l.Stations {
+			onboard[s] = nextNode
+			nextNode++
+			add(nodes[s], onboard[s], l.Headway/2+float64(l.Fare)*.5, nil, l.ID)
+			add(onboard[s], nodes[s], 0, nil, "")
+		}
+		for _, leg := range l.Legs {
+			cost := 0.0
+			if l.Mode == "bus" || l.Mode == "brt" {
+				cost = busLegMinutes(w, leg.Path)
+			} else if l.Mode == "ferry" {
+				cost = float64(maxInt(0, len(leg.Path)-1))*modes[l.Mode].minutes + 1
+			} else {
+				cost = railLegMinutes(w, leg.Path, l.Mode)
+			}
+			add(onboard[leg.From], onboard[leg.To], cost, &ride{l.ID, leg.Path}, "")
+			reversed := append([]int{}, leg.Path...)
+			reverseInts(reversed)
+			add(onboard[leg.To], onboard[leg.From], cost, &ride{l.ID, reversed}, "")
+		}
+	}
+
+	network.edges = edges
+	network.transitNodes = nextNode
+	return network
+}
+func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree {
+	return makeRouteTreeInNetwork(newRouteNetwork(w, a), mode, openJobs, routeTree{})
+}
+func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, tree routeTree) routeTree {
+	nextNode := network.baseNodes
+	links, steps := network.localLinks, network.walkCosts
+	seedCost := 1.0
+	var edges map[int][]routeEdge
+	switch mode {
+	case "walk":
+		nextNode = network.transitNodes
+		edges = network.edges
+	case "bike":
+		steps = network.bikeCosts
+		seedCost = 2
+	case "car":
+		links = network.vehicleLinks
+		steps = network.carCosts
+		seedCost = 6
 	}
 	tree.mode = mode
 	tree.distance = resizeBuffer(tree.distance, nextNode)
@@ -497,52 +569,16 @@ func makeRouteTreeReusing(w *World, a *Analysis, mode string, openJobs []int, tr
 		tree.boarding[i] = ""
 	}
 	h := tree.queue[:0]
-	for i, t := range w.Tiles {
-		st := a.Status[i]
-		if st == nil || !st.Active || JobCount(w, string(t.Building)) == 0 {
+	for _, entrance := range network.employers {
+		if openJobs != nil && (entrance.component < 0 || openJobs[entrance.component] <= 0) {
 			continue
 		}
-		if openJobs != nil && (st.Component < 0 || openJobs[st.Component] <= 0) {
-			continue
+		f := entrance.front
+		if seedCost < tree.distance[f] {
+			tree.distance[f] = seedCost
+			tree.destination[f] = entrance.component
+			h.push(heapEntry{seedCost, f})
 		}
-		for _, f := range BuildingAdjacent(w, i) {
-			if !Front(w.Tiles[f].Road) {
-				continue
-			}
-			cost := 1.0
-			if mode == "car" {
-				cost = 6
-			}
-			if mode == "bike" {
-				cost = 2
-			}
-			if cost < tree.distance[f] {
-				tree.distance[f] = cost
-				tree.destination[f] = st.Component
-				h.push(heapEntry{cost, f})
-			}
-		}
-	}
-	roadCost := func(k Key) float64 {
-		if mode == "car" {
-			if k == "highway" {
-				return .3
-			}
-			if k == "ramp" {
-				return .65
-			}
-			if k == "busLane" {
-				return 1.2 // general car traffic is slowed by dedicated bus lanes
-			}
-			return .8
-		}
-		if mode == "bike" {
-			if k == "avenue" {
-				return .5
-			}
-			return 1.6
-		}
-		return 2
 	}
 	for h.Len() > 0 {
 		entry := h.pop()
@@ -562,10 +598,12 @@ func makeRouteTreeReusing(w *World, a *Analysis, mode string, openJobs []int, tr
 			}
 		}
 		if i < Count {
-			for _, j := range Adjacent(i) {
-				if RoadConnection(w.Tiles[i], w.Tiles[j]) && (mode == "car" || Front(w.Tiles[j].Road)) {
-					relax(routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road) + roadCrossingWait(w.Tiles[i]) + roadCrossingWait(w.Tiles[j])) / 2})
+			for d, delta := range [4]int{-1, 1, -Size, Size} {
+				if links[i]&(1<<d) == 0 {
+					continue
 				}
+				j := i + delta
+				relax(routeEdge{to: j, cost: (steps[i] + steps[j] + network.waits[i] + network.waits[j]) / 2})
 			}
 		}
 		for _, e := range edges[i] {
@@ -628,10 +666,11 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 		r.Unserved = r.Requested
 		return r, supported
 	}
+	network := newRouteNetwork(w, a)
 	trees := []routeTree{{}, {}, {}}
 	buildTrees := func() {
 		for i, mode := range []string{"walk", "bike", "car"} {
-			trees[i] = makeRouteTreeReusing(w, a, mode, jobs, trees[i])
+			trees[i] = makeRouteTreeInNetwork(network, mode, jobs, trees[i])
 		}
 	}
 	hasRemainingJobs := func() bool {

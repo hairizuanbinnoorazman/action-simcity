@@ -261,13 +261,25 @@ func (f *flowGraph) max(source, sink int) float64 {
 			u := nodes[depth]
 			if u == sink {
 				amount := limit[depth]
+				firstSaturated := -1
 				for j := 0; j < depth; j++ {
 					e := path[j]
 					f.capacity[e] -= amount
 					f.capacity[e^1] += amount
+					// Every edge on this prefix lost the same amount, so its minimum
+					// also decreases by that amount. Keep the still-open prefix.
+					limit[j+1] -= amount
+					if firstSaturated < 0 && f.capacity[e] <= 1e-8 {
+						firstSaturated = j
+					}
 				}
 				total += amount
-				depth = 0
+				if firstSaturated >= 0 {
+					depth = firstSaturated
+					arc[nodes[depth]] = f.next[path[depth]]
+				} else {
+					depth = 0
+				}
 				continue
 			}
 			e := arc[u]
