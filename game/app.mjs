@@ -508,6 +508,12 @@ function expresswayPanel() {
   if (h.blockedTouches.length) text += `<div class="alert">${h.blockedTouches.length} street/highway adjacency point(s) have no direct entrance. This is fine for parallel corridors; use a ramp wherever access is intended.<br>${h.blockedTouches.slice(0,6).map(t => `<button data-incident="${t.highway}">Inspect (${t.highway % SIZE}, ${Math.floor(t.highway / SIZE)})</button>`).join(' ')}</div>`;
   return text;
 }
+function jobCapacityNote() {
+  const report = world.last.transport;
+  if (world.month < 1 || typeof report?.jobPositions !== 'number' || report.jobPositions === analysis.jobs) return '';
+  const cls = analysis.jobs < report.jobPositions ? 'alert' : 'ledger';
+  return `<div id="job-capacity-note" class="${cls}"><b>Jobs now and in the completed month</b><br>Live now: ${fmt(analysis.jobs)} positions. Completed month ${world.month}: ${fmt(report.jobPositions)} positions, ${fmt(report.served)} workers reaching jobs.<br>Construction, funding and utility changes affect live capacity. Employment is recalculated when a month completes. Check City care and tile inspection for current shortages.</div>`;
+}
 function fireAlert() {
   const fires = world.tiles.map((t, i) => (t.fire ? i : -1)).filter(i => i >= 0);
   return fires.length ? `<div class="alert"><b>ACTIVE FIRE</b> ${fires.map(i => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}<br>Connect and fund a staffed fire station before the third unresolved update.</div>` : '';
@@ -562,7 +568,7 @@ function renderPanel() {
     const bad = [...analysis.status.entries()].filter(([, s]) => !s.active);
     let text = '';
     text += `<span class="eyebrow">YOUR FIRST NEIGHBORHOOD</span><h2>Build a place to belong.</h2><p class="description">Connect the essentials, give people a reason to move in, then grow at your own pace.</p><div class="meter"><span style="width:${done / objectives().length * 100}%"></span></div><div class="description">${done} of ${objectives().length} milestones reached</div>`;
-    text += fireAlert() + unrestAlert();
+    text += fireAlert() + unrestAlert() + jobCapacityNote();
     text += objectives().map(([ok, title, sub]) => `<div class="objective ${ok ? 'done' : ''}"><i>${ok ? '✓' : '○'}</i><div>${title}<small>${sub}</small></div></div>`).join('');
     text += '<h3>City pulse</h3>' +
       metric('Operational buildings', `${analysis.active} / ${analysis.status.size}`) +
@@ -588,9 +594,6 @@ function renderPanel() {
         metric('Walk / bike / car / transit', `${trips.walk} / ${trips.bike} / ${trips.car} / ${trips.transit}`) +
         metric('Mean one-way journey', `${trips.meanMinutes.toFixed(1)} min`) +
         metric('Transit fares / fleet upkeep', `$${fmt(trips.fares)} / $${fmt(trips.operatingCost)}`);
-    }
-    if (trips?.jobPositions !== undefined && trips.jobPositions !== analysis.jobs) {
-      text += '<p class="description">Current jobs differ from the completed-month supply above. Inspect live utility/service shortfalls; the history is not a current forecast.</p>';
     }
     if (analysis.lines.length) {
       text += analysis.lines.map(l => {
@@ -630,7 +633,7 @@ function renderPanel() {
     const poll = analysis.pollution?.report;
     const labor = world.last.labor || analysis.labor;
     let text = '<span class="eyebrow">INFRASTRUCTURE, LABOR & ENVIRONMENT</span><h2>Keep the city working.</h2><p class="description">Live utility & pollution exposure are modeled previews. Civic staffing, labor employment and unrest show the last completed month.</p>';
-    text += fireAlert() + unrestAlert();
+    text += fireAlert() + unrestAlert() + jobCapacityNote();
     const failedCivic = [...analysis.status].filter(([i, s]) => ['school', 'police', 'fire'].includes(world.tiles[i].building) && !s.active);
     if (failedCivic.length) {
       text += `<div class="alert"><b>LIVE SERVICE OUTAGE</b><br>${failedCivic.map(([i]) => `${escHtml(TOOLS[world.tiles[i].building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})`).join(', ')} lacks road access or utility delivery.</div>`;
