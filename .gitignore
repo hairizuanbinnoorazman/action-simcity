@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+
+# Go build, test, and profiling artifacts
+civic-frontier
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+*.cpuprofile
+*.memprofile
+
+# Generated reports, screenshots, and test fixtures
+reports/
+testdata/
+*.png
+
+# Local game save data
+.civic-data/
+
+# Test & browser QA outputs
+playwright-report/
+test-results/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment files
+.env
+.env.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

@@ -1,0 +1,22 @@
+{
+  "name": "civic-frontier",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "go run .",
+    "test": "go test ./...",
+    "test:browser": "node tests/browser.mjs",
+    "test:transport-browser": "node tests/transport-browser.mjs",
+    "benchmark": "go run . -benchmark 30",
+    "test:go": "go test ./...",
+    "test:race": "go test -race ./...",
+    "test:reference": "node --test tests/*.test.mjs",
+    "test:backend-browser": "node tests/backend-browser.mjs",
+    "benchmark:reference": "node tests/benchmark.mjs",
+    "test:restart": "node tests/backend-restart.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}

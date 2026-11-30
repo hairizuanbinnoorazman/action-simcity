@@ -1,0 +1,117 @@
+# Civic Frontier
+
+A square-grid city-building game with a **native Go simulation backend** and a browser renderer. The complete requested feature set is indexed in **[features/README.md](features/README.md)**, with implementation status distinguished from planned systems.
+
+## Quick Start
+
+### Prerequisites
+
+- **Go 1.26+ on Linux** (uses only the Go standard library; Node.js and Python are not needed to play)
+
+### Start the game
+
+1. Run the server from the repository root:
+
+   ```sh
+   go run .
+   ```
+
+2. Open **http://127.0.0.1:8080** in your browser.
+
+3. Start playing:
+   - The city starts **paused** so you can inspect the map and open **City guide / How to play** first.
+   - **Build:** Select a tool and click or drag on the grid (coordinate inputs also support keyboard construction).
+   - **Navigate:** Right-drag or press `WASD` to pan; scroll to zoom.
+   - **Advance time:** Use **Next month** to step through one month at a time, or click **Play** to run continuously.
+
+### Build & configure (optional)
+
+You can compile a standalone binary and customize the listen address or save directory:
+
+```sh
+go build -o civic-frontier .
+./civic-frontier -listen 127.0.0.1:8080 -data .civic-data
+```
+
+A Python static server is no longer sufficient: the browser requires the Go API. The backend serves embedded assets; rebuild/restart after changing UI files. Google Fonts is optional, with local system-font fallbacks.
+
+## What runs where
+
+Go owns construction validation/costs, world state, utility flows/storage, commuting and transit operations, growth/jobs/budgets, schools/police/fire, education/research, incidents, resource deliveries, the clock and saves. A single owner goroutine serializes ticks and commands; HTTP readers receive immutable snapshots. The browser sends commands and renders server-provided data and visual interpolation. It does not run an authoritative copy of the simulation.
+
+Multiple browser views share one city and clock. Closing tabs does not stop a running server city. Restart restores the saved city **paused**; server downtime is not fast-forwarded. This is a local single-owner/shared-city development backend, not a finished authenticated multiplayer platform.
+
+## Saves and compatibility
+
+The server's `-data` directory contains `live.json` (committed commands/months and recent request receipts), `checkpoint.json` (manual Save/Load), and a process ownership lock. Writes use atomic replacement and file/directory synchronization. A second server cannot own the same save directory. Replayed recent request IDs do not repeat purchases/transfers; destructive commands check the current city revision. Persistence failures reject an uncommitted command.
+
+Save/Load now operate on the server, and Export downloads server-owned JSON. Import is validated on the server before replacement. Earlier readable/compact browser saves remain importable; **How to play → Import prior browser save** migrates an existing local slot. New gameplay does not write browser-local city saves. Import/new-city/load affects all connected views; the local server has no separate player accounts yet.
+
+## Playable systems
+
+| Implemented | Current limits |
+| --- | --- |
+| 128×128 square-grid map, river, minimap and navigation | Fixed terrain; landscaping, multi-cell footprints and production-scale map targets remain planned |
+| Local roads, bike avenues, expressways and automatic bridges | No lane-level traffic, ramps, grade separation, congestion or collisions |
+| Rail, metro, LRT, street trams; walk/bike/car/transit commutes, transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or cargo vehicles |
+| Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, contamination, fuel deliveries or full weather |
+| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Single-tile buildings, shared city inventories, simplified workforce and no household wage/affordability model |
+| Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
+| Funded research and manufacturing productivity | One technology; rival R&D and market leadership remain planned |
+| Food/goods transfers with civilian reserves and delayed delivery | External recipients are counters; regional economies, diplomacy and warfare remain planned |
+| Native Go authority, validated API, shared state, durable saves/checkpoints and legacy import | Local Linux server, one shared city; no accounts, public hosting, per-player permissions or world partitioning |
+
+The following explicitly requested systems are **specified but not yet implemented**: buses/BRT; ferries/passenger ships, cargo ports and marinas; passenger/cargo airports and private jets; research/investment-driven reusable rockets and a space industry; expos, large malls, concert halls and designer landmarks with tourists; separate pollution meters/overlays; fuller labor/sector employment, resentment and riots; landscaping/terrain tools. Their dependencies and acceptance criteria are in [the feature folder](features/README.md). This is an evolving prototype, not a complete SimCity-scale release.
+
+## Mechanics currently modeled
+
+Local roads/bike avenues install basic underground conduits: power 24 units/month, water/sewer 12 each. Larger mains carry 120/60/60 and can cross gaps between street networks. Conduits remain after road demolition; Remove cable/pipe/sewer targets its layer. Pumps and treatment need power. The power plant generates 30 units; combined water works pumps/treats 30 each; wells pump 60 with separate treatment, which handles 80. Demand follows occupancy/type. Sources and consumers attach to their tile or an orthogonal neighbor. The values are game units, not calibrated physical measurements.
+
+Solar varies over 12 months. Batteries/tanks start empty, hold 24 units and charge/discharge at most 8/month, using live supply before reserves. Stored quantities and conduit throughput are conserved. City care shows a live delivery preview; completed-month reports are labeled historical.
+
+City guide and each tile inspector show last-month arrivals, departures, displacement and causes such as power/water/sewage failures, inaccessible work or high taxes. Movement is gradual, so population can temporarily exceed current job support.
+
+Workforce is currently a rounded 50% proxy per household; current workforce/jobs and completed-month employment supply are labeled separately. existing workers receive job capacity before growth reservations. Transport allocates reachable jobs by generalized cost (walking, bike/car travel, station access, waiting, fare), subject to employer pools and line capacity. Fares influence choice separately from reported journey minutes; captive riders currently have no affordability constraint. Fleet 0 suspends service; fleet 1–8 changes cost/headway/seats. Each vehicle supplies four round-trip seat-loads per simulated month. Show fits/highlights a route; visual journeys are sampled, not individual identities.
+
+Schools provide up to 60 child places; children are a 20% proxy and education grows gradually. Police/fire cover up to 160/240 residents over at most 24 road steps. Funding (0–150%) and employed-worker share determine staffed capacity; engines require sufficient staff. Funding 0 leaves $2/month maintenance and standby utility use. Burglary/fire events use simple deterministic schedules; fire alerts precede destruction after three unresolved monthly updates. Education can accelerate research. These rules are early city gameplay, not complete demographic or emergency models.
+
+## Verification
+
+```sh
+go test ./...
+go test -race ./...
+go run . -benchmark 30
+```
+
+Go tests cover native mechanics, five behavior-parity fixtures, persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
+
+Browser checks additionally need Node 20+, Playwright and Chromium. **They reset the connected QA city**, so use a separate server/data directory:
+
+```sh
+go run . -listen 127.0.0.1:18080 -data /tmp/civic-frontier-qa
+# In another terminal:
+npm ci
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:backend-browser
+```
+
+A process-restart/reconnection check is also available after `go build -o civic-frontier .`: `CITY_SERVER_BIN=./civic-frontier CHROMIUM_PATH=/path/to/chrome npm run test:restart`. It uses a temporary save directory and verifies its own server instance before issuing commands.
+
+The backend browser check verifies two independent contexts, cross-view checkpoint restoration, export/import and invalid-import rollback, continued server time with all tabs closed, reconnection, and absence of browser simulation modules. Train animation checks isolate a rail-only image strip and verify movement/pause. Chromium defaults to the cached development executable if CHROMIUM_PATH is omitted.
+
+The earlier JavaScript model is retained **only under `tests/reference/`** for parity/regression. `npm run test:reference` and `npm run benchmark:reference` exercise that historical model, not the production runtime. No JavaScript engine/subprocess is used by Go.
+
+See [verification evidence](reports/verification.md) and the [fresh Go-backend playthrough](reports/go-playthrough.md). Historical [initial](reports/fresh-playthrough.md), [transport](reports/transport-playthrough.md) and [civic](reports/civic-playthrough.md) reports preserve earlier observations and complaints rather than pretending they describe the latest architecture. Benchmarks specify excluded costs; Go alone is not proof of the eventual scale targets.
+
+## Source
+
+- `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`: native simulation.
+- `server.go`, `persistence.go`, `store_lock.go`, `main.go`: authoritative API/clock and durable Linux storage.
+- `game/app.mjs`, `game/style.css`, `index.html`: renderer and command client; `game/catalog.json`: server-provided tool metadata.
+- `*_test.go`, `testdata/`: native API/mechanics and parity checks; `tests/`: browser QA and test-only reference.
+- `features/`, `reports/`: design, sources, acceptance gates and actual evidence.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

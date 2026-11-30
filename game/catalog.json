@@ -1,0 +1,333 @@
+{
+  "tools": {
+    "road": {
+      "name": "Local road",
+      "cost": 12,
+      "upkeep": 0.15,
+      "kind": "road",
+      "color": "#a7acb5",
+      "hint": "Drag to connect. Buildings need local road frontage."
+    },
+    "avenue": {
+      "name": "Bike avenue",
+      "cost": 24,
+      "upkeep": 0.25,
+      "kind": "road",
+      "color": "#7cc9ac",
+      "hint": "Road access plus protected cycling. Faster, safer cycling routes to jobs."
+    },
+    "highway": {
+      "name": "Expressway",
+      "cost": 45,
+      "upkeep": 0.5,
+      "kind": "road",
+      "color": "#c2c6d0",
+      "hint": "Regional corridor. Connect to local roads; buildings cannot front onto it."
+    },
+    "rail": {
+      "name": "Railway",
+      "cost": 35,
+      "upkeep": 0.3,
+      "kind": "track",
+      "color": "#e8b56a",
+      "hint": "Lay a continuous route, then place two Rail stations beside it."
+    },
+    "metro": {
+      "name": "Metro",
+      "cost": 65,
+      "upkeep": 0.5,
+      "kind": "track",
+      "color": "#b09ef3",
+      "hint": "Underground track can pass beneath roads/buildings. Needs two Metro stations."
+    },
+    "lrt": {
+      "name": "LRT",
+      "cost": 40,
+      "upkeep": 0.3,
+      "kind": "track",
+      "color": "#71c5ed",
+      "hint": "Reserved light-rail track. Needs two LRT stations."
+    },
+    "tram": {
+      "name": "Street tram",
+      "cost": 28,
+      "upkeep": 0.25,
+      "kind": "track",
+      "color": "#ed91b7",
+      "hint": "Embedded railway: lay on local roads or bike avenues. Needs two Tram stops."
+    },
+    "home": {
+      "name": "Housing",
+      "cost": 120,
+      "upkeep": 0.5,
+      "color": "#6fba88",
+      "hint": "Needs road, power, water, food and jobs. Grows over time."
+    },
+    "shop": {
+      "name": "Commerce",
+      "cost": 250,
+      "upkeep": 1,
+      "color": "#5ca9d1",
+      "hint": "Provides 12 jobs. Consumes manufactured goods."
+    },
+    "factory": {
+      "name": "Industry",
+      "cost": 800,
+      "upkeep": 4,
+      "color": "#d99e59",
+      "hint": "Provides 24 jobs and produces goods. Needs road, power and water."
+    },
+    "farm": {
+      "name": "Farm",
+      "cost": 450,
+      "upkeep": 2,
+      "color": "#b0c96b",
+      "hint": "Produces 24 food/month. Needs road, power and water."
+    },
+    "power": {
+      "name": "Power plant",
+      "cost": 1800,
+      "upkeep": 12,
+      "color": "#ecc76b",
+      "hint": "Generates 30 power units/month. Needs road access and a cable connection."
+    },
+    "water": {
+      "name": "Water works",
+      "cost": 1400,
+      "upkeep": 10,
+      "color": "#6dd4df",
+      "hint": "Pumps 30 water and treats 30 sewage units/month. Requires road, cable, pipe and sewer connections."
+    },
+    "cable": {
+      "name": "Power main",
+      "cost": 18,
+      "upkeep": 0.1,
+      "kind": "utility",
+      "field": "cable",
+      "color": "#f4d36f",
+      "hint": "Drag to upgrade a corridor. 120 units/month underground cable. Connect power sources to consumers, independently of roads."
+    },
+    "pipe": {
+      "name": "Water main",
+      "cost": 15,
+      "upkeep": 0.08,
+      "kind": "utility",
+      "field": "pipe",
+      "color": "#69d2e4",
+      "hint": "Drag to upgrade a corridor. 60 units/month underground pipe. Connect pumps and tanks to consumers."
+    },
+    "sewer": {
+      "name": "Sewer main",
+      "cost": 15,
+      "upkeep": 0.08,
+      "kind": "utility",
+      "field": "sewer",
+      "color": "#c5a287",
+      "hint": "Drag to upgrade a corridor. 60 units/month sewer. Connect wastewater consumers to powered treatment."
+    },
+    "cutCable": {
+      "name": "Remove cable",
+      "cost": 5,
+      "kind": "erase",
+      "field": "cable",
+      "color": "#f4d36f",
+      "hint": "Removes only the cable layer. Roads, pipes and buildings remain."
+    },
+    "cutPipe": {
+      "name": "Remove pipe",
+      "cost": 5,
+      "kind": "erase",
+      "field": "pipe",
+      "color": "#69d2e4",
+      "hint": "Removes only the water-pipe layer."
+    },
+    "cutSewer": {
+      "name": "Remove sewer",
+      "cost": 5,
+      "kind": "erase",
+      "field": "sewer",
+      "color": "#c5a287",
+      "hint": "Removes only the sewer layer; untreated wastewater blocks consumers."
+    },
+    "solar": {
+      "name": "Solar farm",
+      "cost": 1200,
+      "upkeep": 3,
+      "color": "#e6bf65",
+      "hint": "Generates 2.4–8 power units/month across a 12-month seasonal cycle. Needs road and cable."
+    },
+    "battery": {
+      "name": "Battery",
+      "cost": 900,
+      "upkeep": 2,
+      "color": "#e6bf65",
+      "hint": "Stores up to 24 energy units, charging/discharging at most 8 per month. Starts empty."
+    },
+    "well": {
+      "name": "Well pump",
+      "cost": 1000,
+      "upkeep": 7,
+      "color": "#69d2e4",
+      "hint": "Pumps 60 water units/month with road and power. Separate sewage treatment required."
+    },
+    "sewage": {
+      "name": "Sewage treatment",
+      "cost": 1400,
+      "upkeep": 9,
+      "color": "#c5a287",
+      "hint": "Treats 80 sewage units/month. Needs road, cable and sewer connection."
+    },
+    "tank": {
+      "name": "Water tank",
+      "cost": 700,
+      "upkeep": 2,
+      "color": "#69d2e4",
+      "hint": "Stores 24 water units, filling/draining at most 8 per month. Starts empty; gravity discharge needs no power."
+    },
+    "school": {
+      "name": "School",
+      "cost": 1400,
+      "upkeep": 10,
+      "color": "#c7bc7b",
+      "hint": "60 student places at full staffing/funding. Needs road and utilities; education builds over time."
+    },
+    "police": {
+      "name": "Police station",
+      "cost": 1200,
+      "upkeep": 10,
+      "color": "#8aaee1",
+      "hint": "Protects 160 residents, up to 24 road steps away. Staffing and budget limit coverage."
+    },
+    "fire": {
+      "name": "Fire station",
+      "cost": 1600,
+      "upkeep": 12,
+      "color": "#e99a7e",
+      "hint": "Protects 240 residents, up to 24 road steps away. Two engines at full staffing/funding."
+    },
+    "clinic": {
+      "name": "Clinic",
+      "cost": 900,
+      "upkeep": 7,
+      "color": "#ec9691",
+      "hint": "Adds 20% housing capacity on its connected road network."
+    },
+    "park": {
+      "name": "Park",
+      "cost": 250,
+      "upkeep": 1,
+      "color": "#90b889",
+      "hint": "Adds 10% housing capacity on its connected road network."
+    },
+    "lab": {
+      "name": "Research lab",
+      "cost": 1600,
+      "upkeep": 6,
+      "color": "#b6a3e5",
+      "hint": "Fund research in the Strategy panel. Requires utilities and 24 residents."
+    },
+    "stationRail": {
+      "name": "Rail station",
+      "cost": 700,
+      "upkeep": 4,
+      "color": "#e8b56a",
+      "mode": "rail",
+      "hint": "Place beside railway AND a local road. Two connected stations activate a service."
+    },
+    "stationMetro": {
+      "name": "Metro station",
+      "cost": 900,
+      "upkeep": 5,
+      "color": "#b09ef3",
+      "mode": "metro",
+      "hint": "Place beside metro track AND a local road."
+    },
+    "stationLrt": {
+      "name": "LRT station",
+      "cost": 600,
+      "upkeep": 3,
+      "color": "#71c5ed",
+      "mode": "lrt",
+      "hint": "Place beside LRT track AND a local road."
+    },
+    "stationTram": {
+      "name": "Tram stop",
+      "cost": 300,
+      "upkeep": 2,
+      "color": "#ed91b7",
+      "mode": "tram",
+      "hint": "Place beside embedded tram track AND a local road."
+    },
+    "bulldoze": {
+      "name": "Bulldoze",
+      "cost": 5,
+      "color": "#e88c80",
+      "hint": "Removes a building first, then track, then road. No construction refund."
+    },
+    "inspect": {
+      "name": "Inspect",
+      "cost": 0,
+      "color": "#ffffff",
+      "hint": "Select a tile for connections, services and residents."
+    }
+  },
+  "groups": {
+    "Streets": [
+      "road",
+      "avenue",
+      "highway"
+    ],
+    "Rail": [
+      "rail",
+      "metro",
+      "lrt",
+      "tram",
+      "stationRail",
+      "stationMetro",
+      "stationLrt",
+      "stationTram"
+    ],
+    "Districts": [
+      "home",
+      "shop",
+      "factory",
+      "farm"
+    ],
+    "Services": [
+      "power",
+      "water",
+      "school",
+      "police",
+      "fire",
+      "clinic",
+      "park",
+      "lab"
+    ],
+    "Utilities": [
+      "cable",
+      "pipe",
+      "sewer",
+      "cutCable",
+      "cutPipe",
+      "cutSewer",
+      "solar",
+      "battery",
+      "well",
+      "sewage",
+      "tank"
+    ],
+    "Tools": [
+      "inspect",
+      "bulldoze"
+    ]
+  },
+  "size": 128,
+  "groupOrder": [
+    "Streets",
+    "Rail",
+    "Districts",
+    "Services",
+    "Utilities",
+    "Tools"
+  ]
+}

@@ -1,0 +1,530 @@
+package main
+
+import (
+	"math"
+	"sort"
+)
+
+var utilityFields = []string{"cable", "pipe", "sewer"}
+
+func utilityShift(field string) uint {
+	switch field {
+	case "pipe":
+		return 2
+	case "sewer":
+		return 4
+	}
+	return 0
+}
+func UtilityLevel(t Tile, field string) int { return int((t.U >> utilityShift(field)) & 3) }
+func SetUtility(t *Tile, field string, level int) {
+	s := utilityShift(field)
+	t.U = (t.U & ^uint8(3<<s)) | uint8(level<<s)
+}
+func BundleRoad(t *Tile) {
+	for _, f := range utilityFields {
+		if UtilityLevel(*t, f) == 0 {
+			SetUtility(t, f, 1)
+		}
+	}
+}
+func ConduitCapacity(field string, level int) float64 {
+	if level == 0 {
+		return 0
+	}
+	if field == "cable" {
+		if level == 1 {
+			return 24
+		}
+		return 120
+	}
+	if level == 1 {
+		return 12
+	}
+	return 60
+}
+func utilityPriority(kind Key) int {
+	switch kind {
+	case "water", "well", "sewage":
+		return 0
+	case "clinic", "fire", "police":
+		return 1
+	case "home":
+		return 2
+	case "park":
+		return 4
+	}
+	return 3
+}
+func UtilityDemand(t Tile) (float64, float64) {
+	switch t.Building {
+	case "home":
+		return .3 + float64(t.Pop)*.04, .2 + float64(t.Pop)*.03
+	case "factory":
+		return 4, 2
+	case "farm":
+		return 1, 3
+	case "shop":
+		return 1.5, .5
+	case "lab":
+		return 3, 1
+	case "clinic":
+		return 2, 1.5
+	case "park":
+		return .1, .3
+	case "water", "well", "sewage":
+		return 2, 0
+	case "stationRail":
+		return 3, .2
+	case "stationMetro":
+		return 4, .2
+	case "stationLrt":
+		return 2, .2
+	case "stationTram":
+		return 1, .2
+	case "school":
+		return 1, .8
+	case "police":
+		return 1.5, .5
+	case "fire":
+		return 2, 1.5
+	}
+	return 0, 0
+}
+
+type UtilityService struct {
+	Power          bool    `json:"power"`
+	Water          bool    `json:"water"`
+	Sewer          bool    `json:"sewer"`
+	PowerDemand    float64 `json:"powerDemand"`
+	PowerDelivered float64 `json:"powerDelivered"`
+	WaterDemand    float64 `json:"waterDemand"`
+	WaterDelivered float64 `json:"waterDelivered"`
+	SewageDemand   float64 `json:"sewageDemand"`
+	SewageTreated  float64 `json:"sewageTreated"`
+}
+type PowerReport struct {
+	Available  float64 `json:"available"`
+	Generated  float64 `json:"generated"`
+	Demand     float64 `json:"demand"`
+	Delivered  float64 `json:"delivered"`
+	Charged    float64 `json:"charged"`
+	Discharged float64 `json:"discharged"`
+}
+type WaterReport struct {
+	Available  float64 `json:"available"`
+	Pumped     float64 `json:"pumped"`
+	Demand     float64 `json:"demand"`
+	Delivered  float64 `json:"delivered"`
+	Charged    float64 `json:"charged"`
+	Discharged float64 `json:"discharged"`
+}
+type SewageReport struct {
+	Capacity float64 `json:"capacity"`
+	Demand   float64 `json:"demand"`
+	Treated  float64 `json:"treated"`
+}
+type UtilityReport struct {
+	Power  PowerReport  `json:"power"`
+	Water  WaterReport  `json:"water"`
+	Sewage SewageReport `json:"sewage"`
+}
+type Change struct {
+	I     int     `json:"i"`
+	Delta float64 `json:"delta"`
+}
+type UtilityAnalysis struct {
+	Services       map[int]UtilityService     `json:"services"`
+	Report         UtilityReport              `json:"report"`
+	NetworkUsage   map[string]map[int]float64 `json:"networkUsage"`
+	BatteryChanges []Change                   `json:"batteryChanges"`
+	TankChanges    []Change                   `json:"tankChanges"`
+}
+type supply struct {
+	i       int
+	amount  float64
+	storage bool
+}
+type demand struct {
+	i        int
+	amount   float64
+	priority int
+}
+type store struct {
+	i      int
+	stored float64
+}
+type flowResult struct{ delivered, supplied, used map[int]float64 }
+
+func emptyFlow() flowResult {
+	return flowResult{map[int]float64{}, map[int]float64{}, map[int]float64{}}
+}
+
+type flowGraph struct {
+	head, to, next    []int
+	capacity, initial []float64
+}
+
+func (f *flowGraph) node() int { f.head = append(f.head, -1); return len(f.head) - 1 }
+func (f *flowGraph) edge(from, to int, capacity float64) int {
+	i := len(f.to)
+	f.to = append(f.to, to, from)
+	f.next = append(f.next, f.head[from], f.head[to])
+	f.capacity = append(f.capacity, capacity, 0)
+	f.initial = append(f.initial, capacity, 0)
+	f.head[from] = i
+	f.head[to] = i + 1
+	return i
+}
+func (f *flowGraph) max(source, sink int) float64 {
+	n := len(f.head)
+	level := make([]int, n)
+	queue := make([]int, n)
+	arc := make([]int, n)
+	nodes := make([]int, n)
+	path := make([]int, n)
+	limit := make([]float64, n)
+	total := 0.0
+	for {
+		for i := range level {
+			level[i] = -1
+		}
+		level[source] = 0
+		tail := 1
+		queue[0] = source
+		for q := 0; q < tail; q++ {
+			u := queue[q]
+			if level[sink] >= 0 && level[u] >= level[sink] {
+				break
+			}
+			for e := f.head[u]; e >= 0; e = f.next[e] {
+				v := f.to[e]
+				if f.capacity[e] > 1e-8 && level[v] < 0 {
+					level[v] = level[u] + 1
+					queue[tail] = v
+					tail++
+				}
+			}
+		}
+		if level[sink] < 0 {
+			break
+		}
+		copy(arc, f.head)
+		depth := 0
+		nodes[0] = source
+		limit[0] = 1e18
+		for depth >= 0 {
+			u := nodes[depth]
+			if u == sink {
+				amount := limit[depth]
+				for j := 0; j < depth; j++ {
+					e := path[j]
+					f.capacity[e] -= amount
+					f.capacity[e^1] += amount
+				}
+				total += amount
+				depth = 0
+				continue
+			}
+			e := arc[u]
+			for e >= 0 && (f.capacity[e] <= 1e-8 || level[f.to[e]] != level[u]+1) {
+				e = f.next[e]
+			}
+			arc[u] = e
+			if e < 0 {
+				level[u] = -1
+				if depth == 0 {
+					break
+				}
+				depth--
+				arc[nodes[depth]] = f.next[path[depth]]
+			} else {
+				path[depth] = e
+				nodes[depth+1] = f.to[e]
+				limit[depth+1] = math.Min(limit[depth], f.capacity[e])
+				depth++
+			}
+		}
+	}
+	return total
+}
+func solveUtility(w *World, field string, producers []supply, consumers []demand, used map[int]float64) flowResult {
+	out := emptyFlow()
+	hasSource, hasDemand := false, false
+	for _, s := range producers {
+		hasSource = hasSource || s.amount > 1e-8
+	}
+	for _, c := range consumers {
+		hasDemand = hasDemand || c.amount > 1e-8
+	}
+	if !hasSource || !hasDemand {
+		return out
+	}
+	f := &flowGraph{}
+	source, sink := f.node(), f.node()
+	inputs, outputs := make([]int, Count), make([]int, Count)
+	for i := range inputs {
+		inputs[i] = -1
+	}
+	conduits, sources, receivers := map[int]int{}, map[int]int{}, map[int]int{}
+	for i, t := range w.Tiles {
+		level := UtilityLevel(t, field)
+		if level == 0 {
+			continue
+		}
+		inputs[i] = f.node()
+		outputs[i] = f.node()
+		conduits[i] = f.edge(inputs[i], outputs[i], math.Max(0, ConduitCapacity(field, level)-used[i]))
+	}
+	for i := range w.Tiles {
+		if inputs[i] < 0 {
+			continue
+		}
+		for _, j := range Adjacent(i) {
+			if inputs[j] >= 0 {
+				f.edge(outputs[i], inputs[j], 1e9)
+			}
+		}
+	}
+	connections := func(i int) []int {
+		r := []int{}
+		for _, j := range append([]int{i}, Adjacent(i)...) {
+			if inputs[j] >= 0 {
+				r = append(r, j)
+			}
+		}
+		return r
+	}
+	for _, p := range producers {
+		if p.amount <= 1e-8 {
+			continue
+		}
+		node := f.node()
+		capacity := p.amount
+		if p.storage {
+			capacity = 0
+		}
+		sources[p.i] = f.edge(source, node, capacity)
+		for _, j := range connections(p.i) {
+			f.edge(node, inputs[j], 1e9)
+		}
+	}
+	sorted := []demand{}
+	for _, c := range consumers {
+		if c.amount > 1e-8 {
+			sorted = append(sorted, c)
+		}
+	}
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].priority == sorted[j].priority {
+			return sorted[i].i < sorted[j].i
+		}
+		return sorted[i].priority < sorted[j].priority
+	})
+	for _, c := range sorted {
+		node := f.node()
+		for _, j := range connections(c.i) {
+			f.edge(outputs[j], node, 1e9)
+		}
+		receivers[c.i] = f.edge(node, sink, 0)
+	}
+	for start := 0; start < len(sorted); {
+		end := start
+		for end < len(sorted) && sorted[end].priority == sorted[start].priority {
+			c := sorted[end]
+			e := receivers[c.i]
+			f.capacity[e] += c.amount
+			f.initial[e] += c.amount
+			end++
+		}
+		// Live generation/pumping serves each priority tier before reserves are opened.
+		for _, p := range producers {
+			if p.storage && p.amount > 1e-8 {
+				f.capacity[sources[p.i]] = 0
+			}
+		}
+		f.max(source, sink)
+		opened := false
+		for _, p := range producers {
+			if p.storage && p.amount > 1e-8 {
+				edge := sources[p.i]
+				f.capacity[edge] = math.Max(0, p.amount-f.capacity[edge^1])
+				opened = true
+			}
+		}
+		if opened {
+			f.max(source, sink)
+		}
+		start = end
+	}
+	amounts := func(edges map[int]int) map[int]float64 {
+		r := map[int]float64{}
+		for i, e := range edges {
+			r[i] = math.Max(0, f.capacity[e^1])
+		}
+		return r
+	}
+	out.delivered = amounts(receivers)
+	out.supplied = amounts(sources)
+	out.used = amounts(conduits)
+	return out
+}
+func sumValues(m map[int]float64) float64 {
+	n := 0.0
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+func combineUsage(a, b map[int]float64) map[int]float64 {
+	r := copyMap(a)
+	for i, n := range b {
+		r[i] += n
+	}
+	return r
+}
+func chargeStorage(w *World, field string, sources []supply, main flowResult, stores []store) flowResult {
+	remaining := []supply{}
+	for _, s := range sources {
+		if !s.storage {
+			remaining = append(remaining, supply{s.i, math.Max(0, s.amount-main.supplied[s.i]), false})
+		}
+	}
+	targets := []demand{}
+	for _, s := range stores {
+		if main.supplied[s.i] < 1e-8 {
+			amount := math.Min(8, 24-s.stored)
+			if amount > 0 {
+				targets = append(targets, demand{s.i, amount, 0})
+			}
+		}
+	}
+	return solveUtility(w, field, remaining, targets, main.used)
+}
+func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
+	consumers := []demand{}
+	generators := []supply{}
+	batteries, tanks := []store{}, []store{}
+	for i, t := range w.Tiles {
+		st := status[i]
+		if st == nil || !st.Road {
+			continue
+		}
+		p, _ := UtilityDemand(t)
+		consumers = append(consumers, demand{i, p, utilityPriority(t.Building)})
+		switch t.Building {
+		case "power":
+			generators = append(generators, supply{i, 30, false})
+		case "solar":
+			generators = append(generators, supply{i, 8 * (.65 + .35*math.Cos(float64(w.Month%12)/12*math.Pi*2)), false})
+		case "battery":
+			batteries = append(batteries, store{i, t.Energy})
+		case "tank":
+			tanks = append(tanks, store{i, t.StoredWater})
+		}
+	}
+	powerSources := append([]supply{}, generators...)
+	for _, s := range batteries {
+		powerSources = append(powerSources, supply{s.i, math.Min(8, s.stored), true})
+	}
+	power := solveUtility(w, "cable", powerSources, consumers, nil)
+	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries)
+	powered := func(i int) bool {
+		need, _ := UtilityDemand(w.Tiles[i])
+		return need == 0 || power.delivered[i] >= need-1e-7
+	}
+	pumps, treatment := []supply{}, []supply{}
+	waterDemand := []demand{}
+	for i, t := range w.Tiles {
+		st := status[i]
+		if st == nil || !st.Road {
+			continue
+		}
+		if powered(i) {
+			switch t.Building {
+			case "water":
+				pumps = append(pumps, supply{i, 30, false})
+				treatment = append(treatment, supply{i, 30, false})
+			case "well":
+				pumps = append(pumps, supply{i, 60, false})
+			case "sewage":
+				treatment = append(treatment, supply{i, 80, false})
+			}
+		}
+		_, need := UtilityDemand(t)
+		waterDemand = append(waterDemand, demand{i, need, utilityPriority(t.Building)})
+	}
+	waterSources := append([]supply{}, pumps...)
+	for _, s := range tanks {
+		waterSources = append(waterSources, supply{s.i, math.Min(8, s.stored), true})
+	}
+	water := solveUtility(w, "pipe", waterSources, waterDemand, nil)
+	waterCharge := chargeStorage(w, "pipe", waterSources, water, tanks)
+	sewageDemand := []demand{}
+	for _, c := range waterDemand {
+		ratio := .8
+		if w.Tiles[c.i].Building == "farm" {
+			ratio = .1
+		}
+		sewageDemand = append(sewageDemand, demand{c.i, water.delivered[c.i] * ratio, c.priority})
+	}
+	sewage := solveUtility(w, "sewer", treatment, sewageDemand, nil)
+	out := UtilityAnalysis{Services: map[int]UtilityService{}, NetworkUsage: map[string]map[int]float64{"cable": combineUsage(power.used, powerCharge.used), "pipe": combineUsage(water.used, waterCharge.used), "sewer": sewage.used}, BatteryChanges: []Change{}, TankChanges: []Change{}}
+	for i, t := range w.Tiles {
+		if status[i] == nil {
+			continue
+		}
+		p, d := UtilityDemand(t)
+		ratio := .8
+		if t.Building == "farm" {
+			ratio = .1
+		}
+		waste := water.delivered[i] * ratio
+		out.Services[i] = UtilityService{powered(i), water.delivered[i] >= d-1e-7, sewage.delivered[i] >= waste-1e-7, p, power.delivered[i], d, water.delivered[i], waste, sewage.delivered[i]}
+	}
+	r := &out.Report
+	r.Power.Delivered = sumValues(power.delivered)
+	r.Power.Charged = sumValues(powerCharge.delivered)
+	for _, g := range generators {
+		r.Power.Available += g.amount
+		r.Power.Generated += power.supplied[g.i] + powerCharge.supplied[g.i]
+	}
+	for _, c := range consumers {
+		r.Power.Demand += c.amount
+	}
+	for _, s := range batteries {
+		r.Power.Discharged += power.supplied[s.i]
+		out.BatteryChanges = append(out.BatteryChanges, Change{s.i, powerCharge.delivered[s.i] - power.supplied[s.i]})
+	}
+	r.Water.Delivered = sumValues(water.delivered)
+	r.Water.Charged = sumValues(waterCharge.delivered)
+	for _, p := range pumps {
+		r.Water.Available += p.amount
+		r.Water.Pumped += water.supplied[p.i] + waterCharge.supplied[p.i]
+	}
+	for _, c := range waterDemand {
+		r.Water.Demand += c.amount
+	}
+	for _, s := range tanks {
+		r.Water.Discharged += water.supplied[s.i]
+		out.TankChanges = append(out.TankChanges, Change{s.i, waterCharge.delivered[s.i] - water.supplied[s.i]})
+	}
+	for _, s := range treatment {
+		r.Sewage.Capacity += s.amount
+	}
+	for _, c := range sewageDemand {
+		r.Sewage.Demand += c.amount
+	}
+	r.Sewage.Treated = sumValues(sewage.delivered)
+	return out
+}
+func AdvanceStorage(w *World, a UtilityAnalysis) {
+	for _, c := range a.BatteryChanges {
+		t := &w.Tiles[c.I]
+		t.Energy = math.Max(0, math.Min(24, t.Energy+c.Delta))
+	}
+	for _, c := range a.TankChanges {
+		t := &w.Tiles[c.I]
+		t.StoredWater = math.Max(0, math.Min(24, t.StoredWater+c.Delta))
+	}
+}

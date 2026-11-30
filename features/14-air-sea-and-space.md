@@ -1,0 +1,65 @@
+# Buses, maritime transport, aviation, and space
+
+Confirmed user scope (2026-11-30): buses; ships including marinas and cargo; passenger/cargo flights and expensive private jets; rockets progressing from expensive basic launches to cheaper reusable launch systems through research and investment in the space sector.
+
+This is the design target. See the root README for the implemented subset; inclusion here is not an implementation claim. All authoritative operations, inventories, budgets, research and contracts belong in the Go backend. Browser vehicles are visual representations of server services.
+
+## Buses and BRT — city-building Foundation
+
+Local, express and feeder routes connect homes, jobs and schools to rail stations. Bus stops, depots, vehicle purchases, maintenance, fleet size, fares and headway are explicit. Ordinary buses share road capacity; bus lanes and BRT corridors trade road space and capital cost for reliability. Electric buses require research, charging capacity and grid supply; diesel vehicles require fuel deliveries. Accessible stops, walking links and transfers are part of door-to-door routing.
+
+Acceptance: a feeder bus makes a previously impractical rail journey competitive. Suspending the feeder removes that access; isolated bus stops create no passengers. Bus-lane priority changes travel reliability and road congestion rather than applying a generic housing bonus.
+
+## Maritime transport — city expansion
+
+| Service | Infrastructure and demand | Tradeoffs |
+| --- | --- | --- |
+| Urban ferries | Navigable water routes, terminals, walking/transit access; commuter demand | Crossing/transfer time, fleet headway, weather and waterfront space |
+| Intercity passenger ships/cruises | Passenger terminal, customs/service capacity and outside connection | Tourism income, peak crowds, pollution and last-mile congestion |
+| Cargo ships | Container/bulk/liquid cargo terminals, warehouses, cranes, road/rail access | Berth throughput, storage, approach channel capacity and inland distribution |
+| Marinas | Mooring berths, leisure boats/yachts, fueling, maintenance, waterfront access | Visitor spending and prestige against land cost, noise and shoreline access |
+
+Water connections use a navigable graph rather than treating all coast tiles as equivalent. Terminal depth/channel capability is modeled in game categories, with bridge clearance, restricted waters and queues. Vessel compatibility and terminal cargo types matter. Expansion can add dredging, dry docks and shipbuilding research. A marina is not a substitute for a freight port.
+
+Acceptance: cargo stops when the inland railway/road distribution bottlenecks or terminal storage fills. A ferry route has no ridership without reachable destinations. More marina berths only earn revenue when leisure demand, access and service quality support occupancy.
+
+## Aviation — city expansion
+
+- Passenger airlines: airport modules, terminal gates, runways, stands, baggage handling and ground transport. Flight demand follows population, business activity, tourism, fare and reachable external cities.
+- Cargo flights: dedicated cargo apron, handling equipment, warehouse/cold-chain capacity, customs and truck/rail distribution. High transport costs favor time-sensitive or valuable goods; ordinary bulk cargo generally benefits from lower-cost alternatives in the game economy.
+- Private jets: expensive aircraft, general-aviation terminal, hangars and business/wealthy visitor demand. High fees per movement compete with runway slots, land and noise limits; they do not provide mass-transit capacity.
+
+Runway/airspace slots, weather closures, maintenance and compatible aircraft classes constrain operations. Airlines can be contracted or city-owned in later progression. Subsidies, airport charges and quiet-hour policies affect profitability and neighbors. Fleet technology can improve efficiency but requires adoption and capital spending.
+
+Acceptance: adding cargo aircraft without handling/storage capacity cannot increase delivered cargo. A private-jet terminal with no wealthy/business demand remains underused. An airport disconnected from the city loses passenger appeal even with spare runway capacity.
+
+## Space sector — advanced research and regional competition
+
+Space development is an economic specialization built on the functioning city. It requires skilled labor, research institutions, advanced manufacturing, energy/water, suppliers, freight access and investment. It competes for funding and industrial capacity with civilian needs and other strategic sectors.
+
+Facilities: engineering/research campus, test facilities, component/vehicle manufacturing, integration halls, launch complex, tracking/range control, payload processing and, later, recovery/inspection/refurbishment facilities. Land reservation, exclusion zones, noise, environmental effects, insurance and recovery/reconstruction are city-planning concerns. No real rocket construction specifications are implied.
+
+| Stage | Unlock and investment | Result and continuing cost |
+| --- | --- | --- |
+| Basic expendable launch | Initial space program, research, manufacturing and launch-site capital | High cost per launch, low cadence and limited payload categories |
+| Reliable orbital service | Testing, workforce development, operational experience and quality systems | More dependable contracts; recurring manufacturing and launch expense remain |
+| Recovery demonstrations | Research plus test/recovery facilities and specialist staff | Development spending and uncertain early recovery; no instant operating discount |
+| Partial reuse | Proven recovery, refurbishment capacity and upgraded integration operations | Some hardware can be reused; inspection, transport, repairs and turnaround still cost money/time |
+| Mature reusable launch | Further research, reliable recovery, repeated operations and sustained sector investment | Potentially cheaper service at sufficient utilization; fleet life and infrastructure upkeep remain |
+| Advanced capacity / new markets | Further technology, specialized supply chains and contracted payload demand | New payload/service opportunities with higher capital exposure |
+
+The intended fantasy is a city developing a SpaceX-like reusable-launch business through sustained research and industrial execution, using original game names/assets. The table describes proposed game progression, not factual specifications or pricing for any real company.
+
+Research unlocks a design; factories and facilities must be upgraded before it operates. A city may license technology, collaborate with another state, or develop its own. Reliability, operating history, supply interruptions and skilled-worker retention affect commercial readiness.
+
+Contracts include satellite deployment, research payloads, communications infrastructure and later cargo missions. They specify payload units, deadlines, payment milestones, reliability requirements and penalties. Booked demand, launch slots, inventory and vehicles are reserved consistently; one payload cannot be sold or launched twice.
+
+Reusable vehicles track build cost, flights, condition, recovery outcome, turnaround, refurbishment expense and remaining useful life. Cost per delivered payload unit includes research/capital amortization, manufacturing, operations, recovery, repair, insurance and utilization. Low demand can make a sophisticated reusable program less profitable than a modest older service. Technology alone does not guarantee market leadership.
+
+Regional AI cities develop their own sectors subject to their own workforce, funds and supply constraints. Market leadership follows a rolling share of completed contracts, price, capacity, quality and reliability. Competition, licensing, trade and talent attraction create alternatives to war. Launch resources use the same civilian/strategic resource ledger, exposing the cost of diversion.
+
+Acceptance: a city with sufficient research and industry can unlock reuse, invest in adoption, recover vehicles and eventually reduce cost per delivered payload under sufficient demand. A research-rich but underfunded city cannot launch nonexistent vehicles. A low-utilization program can lose money. A rival can win contracts through lower delivered cost or reliability; leadership is not a permanent first-unlock reward.
+
+## Delivery order
+
+Complete buses and city logistics first. Add ferries, cargo ports/marinas and airports after stable land-based networks and freight. Add the space-sector progression when research, skilled labor, industrial recipes, regional contracts and market competition are functioning. Preserve the entire requested end state while delivering these stages; the roadmap does not redefine the final scope.

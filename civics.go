@@ -1,0 +1,333 @@
+package main
+
+import (
+	"math"
+	"sort"
+)
+
+type civicSpec struct{ staff, capacity, vehicles int }
+
+var civicTypes = map[string]civicSpec{"school": {8, 60, 0}, "police": {6, 160, 2}, "fire": {8, 240, 2}}
+var civicOrder = []string{"school", "police", "fire"}
+
+func CivicFunding(w *World, kind string) int {
+	n, ok := w.CivicBudget[kind]
+	if !ok {
+		return 100
+	}
+	return n
+}
+func CivicJobs(w *World, kind string) int {
+	spec, ok := civicTypes[kind]
+	if !ok {
+		return 0
+	}
+	return int(math.Ceil(float64(spec.staff*CivicFunding(w, kind)) / 100))
+}
+func JobCount(w *World, kind string) int {
+	switch kind {
+	case "shop":
+		return 12
+	case "factory":
+		return 24
+	case "farm":
+		return 8
+	case "lab":
+		return 12
+	}
+	return CivicJobs(w, kind)
+}
+func ConfigureCivic(w *World, kind string, value int) Result {
+	if _, ok := civicTypes[kind]; !ok || value < 0 || value > 150 {
+		return failure("Service funding must be 0–150%.")
+	}
+	w.CivicBudget[kind] = value
+	return success("Funding updated. Staffing and coverage update next month.")
+}
+
+type Incident struct {
+	Type    string  `json:"type"`
+	I       int     `json:"i"`
+	Outcome string  `json:"outcome"`
+	Month   int     `json:"month"`
+	Loss    float64 `json:"loss"`
+}
+type Dispatch struct {
+	Type string `json:"type"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+	Path []int  `json:"path"`
+}
+type HomeCoverage struct {
+	Children int     `json:"children"`
+	Students int     `json:"students"`
+	Police   float64 `json:"police"`
+	Fire     float64 `json:"fire"`
+}
+type Reach struct{ distance, previous []int }
+type CivicFacility struct {
+	I             int     `json:"i"`
+	Type          string  `json:"type"`
+	Active        bool    `json:"active"`
+	Staffing      float64 `json:"staffing"`
+	StaffRequired int     `json:"staffRequired"`
+	Staffed       float64 `json:"staffed"`
+	Capacity      int     `json:"capacity"`
+	Load          int     `json:"load"`
+	Vehicles      int     `json:"vehicles"`
+	Reach         *Reach  `json:"-"`
+}
+type CivicReport struct {
+	Children      int                   `json:"children"`
+	Enrolled      int                   `json:"enrolled"`
+	MeanEducation float64               `json:"meanEducation"`
+	PoliceCovered float64               `json:"policeCovered"`
+	FireCovered   float64               `json:"fireCovered"`
+	CrimeLoss     float64               `json:"crimeLoss"`
+	Displaced     int                   `json:"displaced"`
+	Coverage      map[int]*HomeCoverage `json:"coverage"`
+	Facilities    []CivicFacility       `json:"facilities"`
+	Dispatches    []Dispatch            `json:"dispatches"`
+	Incidents     []Incident            `json:"incidents"`
+}
+
+func localFronts(w *World, i int) []int {
+	r := []int{}
+	for _, j := range Adjacent(i) {
+		if Front(w.Tiles[j].Road) {
+			r = append(r, j)
+		}
+	}
+	return r
+}
+func civicReach(w *World, i int) *Reach {
+	r := &Reach{make([]int, Count), make([]int, Count)}
+	for j := range r.distance {
+		r.distance[j] = -1
+		r.previous[j] = -1
+	}
+	queue := localFronts(w, i)
+	for _, j := range queue {
+		r.distance[j] = 0
+		r.previous[j] = j
+	}
+	for q := 0; q < len(queue); q++ {
+		at := queue[q]
+		if r.distance[at] >= 24 {
+			continue
+		}
+		for _, j := range Adjacent(at) {
+			if w.Tiles[j].Road != "" && r.distance[j] < 0 {
+				r.distance[j] = r.distance[at] + 1
+				r.previous[j] = at
+				queue = append(queue, j)
+			}
+		}
+	}
+	return r
+}
+func civicRoute(w *World, f *CivicFacility, home int) (int, []int) {
+	target := -1
+	for _, j := range localFronts(w, home) {
+		if f.Reach.distance[j] >= 0 && (target < 0 || f.Reach.distance[j] < f.Reach.distance[target]) {
+			target = j
+		}
+	}
+	if target < 0 {
+		return -1, nil
+	}
+	path := []int{target}
+	for f.Reach.previous[path[len(path)-1]] != path[len(path)-1] {
+		path = append(path, f.Reach.previous[path[len(path)-1]])
+	}
+	reverseInts(path)
+	return f.Reach.distance[target], path
+}
+func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *CivicReport {
+	facilities := []*CivicFacility{}
+	for i, t := range w.Tiles {
+		spec, ok := civicTypes[string(t.Building)]
+		if !ok {
+			continue
+		}
+		st := a.Status[i]
+		budget := float64(CivicFunding(w, string(t.Building))) / 100
+		jobs, workers := 0, 0
+		if st.Component >= 0 {
+			jobs = a.Groups[st.Component].Jobs
+			workers = transport.WorkersByComponent[st.Component]
+		}
+		staffing := 0.0
+		if jobs > 0 {
+			staffing = math.Min(1, float64(workers)/float64(jobs))
+		}
+		active := st.Active && budget > 0
+		f := &CivicFacility{I: i, Type: string(t.Building), Active: active, StaffRequired: CivicJobs(w, string(t.Building)), Reach: civicReach(w, i)}
+		if active {
+			f.Staffing = staffing
+			f.Staffed = staffing * float64(f.StaffRequired)
+			f.Vehicles = int(math.Floor(float64(spec.vehicles) * budget * staffing))
+			if f.Type != "fire" || f.Vehicles > 0 {
+				f.Capacity = int(math.Floor(float64(spec.capacity) * budget * staffing))
+			}
+		}
+		facilities = append(facilities, f)
+	}
+	report := &CivicReport{Coverage: map[int]*HomeCoverage{}, Facilities: []CivicFacility{}, Dispatches: []Dispatch{}, Incidents: []Incident{}}
+	homes := []int{}
+	type candidate struct {
+		f        *CivicFacility
+		distance int
+		path     []int
+	}
+	for i, t := range w.Tiles {
+		if t.Building != "home" || t.Pop <= 0 {
+			continue
+		}
+		homes = append(homes, i)
+		c := &HomeCoverage{Children: int(math.Ceil(float64(t.Pop) * .2))}
+		report.Coverage[i] = c
+		for _, kind := range civicOrder {
+			needed := t.Pop
+			if kind == "school" {
+				needed = c.Children
+			}
+			provided := 0
+			candidates := []candidate{}
+			for _, f := range facilities {
+				if f.Type != kind || f.Capacity <= f.Load {
+					continue
+				}
+				distance, path := civicRoute(w, f, i)
+				if distance >= 0 {
+					candidates = append(candidates, candidate{f, distance, path})
+				}
+			}
+			sort.SliceStable(candidates, func(i, j int) bool {
+				if candidates[i].distance == candidates[j].distance {
+					return candidates[i].f.I < candidates[j].f.I
+				}
+				return candidates[i].distance < candidates[j].distance
+			})
+			for _, v := range candidates {
+				amount := minInt(needed, v.f.Capacity-v.f.Load)
+				v.f.Load += amount
+				needed -= amount
+				provided += amount
+				if needed == 0 {
+					break
+				}
+			}
+			switch kind {
+			case "school":
+				c.Students = provided
+			case "police":
+				c.Police = float64(provided) / float64(t.Pop)
+			case "fire":
+				c.Fire = float64(provided) / float64(t.Pop)
+			}
+		}
+	}
+	occupied := 0
+	education := 0.0
+	for _, i := range homes {
+		t := &w.Tiles[i]
+		c := report.Coverage[i]
+		report.Children += c.Children
+		report.Enrolled += c.Students
+		change := -.5
+		if c.Students > 0 {
+			change = 2 * float64(c.Students) / float64(c.Children)
+		}
+		t.Education = math.Max(0, math.Min(100, t.Education+change))
+		education += t.Education * float64(t.Pop)
+		occupied += t.Pop
+	}
+	if occupied >= 40 && month%5 == 0 {
+		i := homes[(month*7)%len(homes)]
+		protected := report.Coverage[i].Police >= .75
+		outcome := "theft"
+		loss := 40.0
+		if protected {
+			outcome = "prevented"
+			loss = 0
+			for _, f := range facilities {
+				if f.Type != "police" || f.Vehicles <= 0 {
+					continue
+				}
+				distance, path := civicRoute(w, f, i)
+				if distance >= 0 {
+					report.Dispatches = append(report.Dispatches, Dispatch{"police", f.I, i, path})
+					f.Vehicles--
+					break
+				}
+			}
+		}
+		report.CrimeLoss = loss
+		report.Incidents = append(report.Incidents, Incident{"crime", i, outcome, month, loss})
+	}
+	if occupied >= 60 && month%9 == 0 {
+		i := homes[(month*11)%len(homes)]
+		if w.Tiles[i].Fire == 0 {
+			w.Tiles[i].Fire = 1
+		}
+	}
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		if t.Building != "home" || t.Fire == 0 {
+			continue
+		}
+		candidates := []candidate{}
+		for _, f := range facilities {
+			if f.Type != "fire" || f.Vehicles <= 0 {
+				continue
+			}
+			distance, path := civicRoute(w, f, i)
+			if distance >= 0 {
+				candidates = append(candidates, candidate{f, distance, path})
+			}
+		}
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if candidates[i].distance == candidates[j].distance {
+				return candidates[i].f.I < candidates[j].f.I
+			}
+			return candidates[i].distance < candidates[j].distance
+		})
+		outcome := "burning"
+		if len(candidates) > 0 {
+			v := candidates[0]
+			v.f.Vehicles--
+			t.Fire = 0
+			outcome = "extinguished"
+			report.Dispatches = append(report.Dispatches, Dispatch{"fire", v.f.I, i, v.path})
+		} else if t.Fire >= 3 {
+			report.Displaced += t.Pop
+			t.Building = ""
+			t.Pop = 0
+			t.Fire = 0
+			t.Education = 0
+			outcome = "destroyed"
+		} else {
+			t.Fire++
+		}
+		report.Incidents = append(report.Incidents, Incident{"fire", i, outcome, month, 0})
+	}
+	for _, i := range homes {
+		c := report.Coverage[i]
+		report.PoliceCovered += c.Police * float64(w.Tiles[i].Pop)
+		report.FireCovered += c.Fire * float64(w.Tiles[i].Pop)
+	}
+	if occupied > 0 {
+		report.MeanEducation = education / float64(occupied)
+	}
+	for _, f := range facilities {
+		copy := *f
+		copy.Reach = nil
+		report.Facilities = append(report.Facilities, copy)
+	}
+	w.Incidents = append(w.Incidents, report.Incidents...)
+	if len(w.Incidents) > 80 {
+		w.Incidents = w.Incidents[len(w.Incidents)-80:]
+	}
+	return report
+}

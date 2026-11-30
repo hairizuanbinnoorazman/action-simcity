@@ -1,0 +1,47 @@
+# Transportation
+
+Transportation is a system of connected networks, capacity, schedules and land use. Rail modes must have distinct costs and roles.
+
+| Mode | Purpose and constraints | Priority |
+| --- | --- | --- |
+| Local roads and avenues | Property access, junctions, deliveries; sidewalks and parking consume street space | Foundation |
+| Expressways | Access controlled, ramps, interchanges, merging/weaving, tolls; no direct zoning access | Foundation |
+| Bus and BRT | Road-based routes, stops, bus lanes, depots, frequency, dedicated BRT corridors | Foundation |
+| Conventional trains | Regional passengers and heavy freight; terminals, switches, signals, grade crossings | Foundation |
+| Metro | Fully segregated frequent urban rail, underground/elevated/surface stations and transfers | Foundation |
+| LRT | Medium-capacity light rail, mainly reserved alignment; may cross streets with signals | Foundation |
+| Street tram / railway on roads | Embedded track sharing road space with traffic; stops and junction priority | Foundation |
+| Bicycles | Protected/shared lanes, standalone paths, safe crossings, parking, bike/transit transfers | Foundation |
+| Walking | Sidewalks, paths, bridges, crossings, accessible station entrances | Foundation |
+| Ferries and passenger ships | Urban crossings, regional passenger terminals and reachable destinations | Expansion |
+| Cargo ships and ports | Freight berths, storage and road/rail distribution | Expansion |
+| Marinas | Leisure boats/yachts, mooring capacity and waterfront access | Expansion |
+| Passenger/cargo aviation | Separate passenger and cargo handling, runway/airspace capacity | Expansion |
+| Private jets | Premium business/general aviation, hangars and scarce runway slots | Expansion |
+| Space launch | Research-backed expendable-to-reusable launch industry | Advanced research / Regional |
+
+## Construction and operations
+
+Road editor chooses lane count, direction, speed, medians, bike/bus lanes, parking and sidewalks within a finite cross-section. Upgrade previews displaced buildings. Expressways require valid ramps; crossings use bridges or controlled junctions. Road condition and maintenance affect speed. Turn restrictions, signal phases, pedestrian crossings and junction priority are inspectable.
+
+Rail infrastructure defines gauge, electrification, platform length and permitted rolling stock. Trains occupy signal blocks; conflicting moves cannot pass through one another. LRT and trams may share compatible tracks, but heavy railway does not automatically run on tram track. A tram corridor can use mixed lanes or reserved median tracks; it must compete for road and signal capacity.
+
+Line workflow: select mode, depot, ordered stops, compatible vehicles and target frequency; preview travel time, capacity and operating expense before activation. Show invalid links, wrong-way track, missing power, insufficient platforms and inaccessible depots. Timetables, headways, bunching, maintenance, breakdown recovery and vehicle replacement deepen operations in Expansion.
+
+## Demand and interchanges
+
+Residents choose trips by door-to-door time, fare, reliability, accessibility and available household vehicles. Include walking to stations, waiting, transfers, crowding, parking searches and return journeys. Citizens cannot teleport over disconnected routes. Jobs and shopping must be reachable, not just nearby.
+
+Track passenger counts, peak loads, denied boarding, journey time, transfers, mode share, on-time performance, collision risk and operating subsidy. Freight competes with passenger vehicles for shared road/rail capacity; terminals require last-mile access and storage. Bike lanes should change route choice and safety, not only road appearance.
+
+## Acceptance examples
+
+A tram caught in mixed traffic loses reliability; reserved tracks and priority improve it. A metro bridge demolition breaks the line and produces a visible alert. Removing a bike connection reduces cycling access. A freight rail alternative reduces heavy truck traffic when its total delivered cost is competitive. An isolated station never creates ridership.
+
+## Current implementation checkpoint (2026-11-30)
+
+Square-grid transport construction is confirmed. The playable prototype now computes actual walk/bike/car/passenger-rail paths to job capacity; rail, metro, LRT and street trams have automatic stop order, fleet/fare settings, waiting cost, seat limits, fare revenue and fleet upkeep. Representative map vehicles move along contiguous infrastructure while running. Protected avenues alter cycling travel costs. Remote employment can support housing through operational transit, and cuts/suspension can remove access.
+
+This replaces the initial arbitrary transit/cycling housing bonus. Monthly cohorts, pooled destination-component jobs, four round-trip seat-loads per vehicle/month, and representative animation remain simplifications. Manual line ordering, depots, signals, real timetables, congestion, detailed freight and full multimodal demand are still required for the Foundation design above. See the root README and transport playtest for measured current behavior.
+
+The user explicitly confirmed buses, marinas/cargo ships, passenger/cargo/private aviation and research-driven reusable rockets on 2026-11-30. See [air, sea and space](14-air-sea-and-space.md) for operations, investment tradeoffs and acceptance criteria. These remain part of the full scope.

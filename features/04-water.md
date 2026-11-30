@@ -1,0 +1,17 @@
+# Water, sanitation, and drainage
+
+Foundation assets: river intakes, wells, reservoirs, water towers, treatment plants, pumps, mains, distribution pipes, sewage collectors, outfalls and wastewater treatment. Supply and sewage are separate flow networks with direction, capacity, storage and treatment quality.
+
+Buildings demand water based on occupancy and industry recipe; production is limited by source yield, pumping energy and treatment throughput. Elevation establishes pressure zones; pumping stations lift water. An intact pipe cannot guarantee pressure or clean water. Display available flow, demand, stored days, pressure, quality, leaks and disconnected consumers.
+
+Contamination travels downstream; upstream sewage outlets can poison an intake. Sewage overload backs up and harms health. Treatment creates sludge requiring waste handling. Essential services can reserve water during shortages; rationing reduces consumption but harms well-being and output.
+
+Expansion: storm drains separate from sewage, permeable surfaces, detention basins, flood plains, levees, droughts, seasonal river flow, desalination, water recycling, aquifer depletion and industrial treatment requirements. Flooding respects terrain and capacity. Water exports use metered connections and leave local reserves visible.
+
+Acceptance: cut a main and downstream buildings lose service; restore it and stored/production-limited recovery occurs. Place an intake downstream of untreated sewage and quality worsens. A power outage reduces pumping; water storage delays the impact. No negative reservoir inventory.
+
+## Implemented checkpoint — 2026-11-30
+
+Separate square-grid pipe and sewer layers now carry finite monthly flows. Local roads include basic conduits; standalone larger mains can cross disconnected street districts. Combined water works, wells, treatment plants and initially empty water tanks have real capacities and power dependencies. Waste is proportional to delivered water; failed collection/treatment prevents normal consumer operation. Tanks fill from unused pumping and discharge conserved inventory. Utility cut/repair tools, overlays, live delivery preview, and per-tile inspector are playable.
+
+Pressure/elevation, aquifers, river sources, contamination, treatment quality/sludge and storm drainage remain planned. Current water units are game balancing values, not physical cubic metres.
