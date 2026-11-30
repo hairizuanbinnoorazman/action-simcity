@@ -57,6 +57,8 @@ let tool = 'road', group = 'Streets', panel = 'guide', paused = initial.runtime.
 let selected = null, hover = null, zoom = 23, camera = { x: 22, y: 64 };
 let drag = null, lastCell = null, toastTimer, visualClock = 0, previousFrame = 0, focusedLine = null;
 let terrainRadius = 0, terrainTarget = 0, terrainPreviewText = '', previewAbort = null, lastPreviewKey = '';
+let userOverlay = 'normal', autoOverlayActive = false, showAllAttention = false, inspectorFlashTimer = null;
+let dragStartedNoOp = false, dragBuiltCount = 0;
 const draftInputs = new Map();
 let draggingRange = false, pendingPanelRender = false;
 window.addEventListener('pointerdown', e => { if (e.target?.matches?.('input[type=range]')) draggingRange = true; }, true);
@@ -88,10 +90,15 @@ function applyState(state) {
   refresh();
   connectionStatus();
   if (runtime.error) toast(runtime.error);
-  else if (changedMonth && world.last.civic?.incidents.some(i => i.type === 'fire' && i.outcome === 'burning')) {
-    toast('FIRE: open City care or inspect the red-marked home.');
+  else if (changedMonth && world.tiles.some(t => t.fire > 0)) {
+    toast('FIRE: open City care or inspect the burning home.');
   } else if (changedMonth && world.unrestStage === 'riot') {
     toast('CIVIL UNREST: open City care to inspect grievances and restore stability.');
+  }
+  const loadBtn = $('load');
+  if (loadBtn) {
+    loadBtn.disabled = !runtime.hasCheckpoint;
+    loadBtn.title = runtime.hasCheckpoint ? 'Restore the server checkpoint' : 'Save a server checkpoint first';
   }
 }
 
@@ -215,17 +222,166 @@ async function fetchTerrainPreview(x, y) {
   } catch {}
 }
 
+function clearToast() {
+  clearTimeout(toastTimer);
+  $('toast')?.classList.remove('show');
+}
+
+function focusInspector(scroll = true) {
+  renderInspector();
+  if (!scroll) return;
+  const box = $('inspector-box');
+  if (box) {
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    box.classList.add('flash');
+    clearTimeout(inspectorFlashTimer);
+    inspectorFlashTimer = setTimeout(() => box.classList.remove('flash'), 900);
+  }
+}
+
+function isLocalFront(r) {
+  return r === 'road' || r === 'avenue' || r === 'busLane';
+}
+
+function adjacentCoords(x, y) {
+  const out = [];
+  if (x > 0) out.push([x - 1, y]);
+  if (x < SIZE - 1) out.push([x + 1, y]);
+  if (y > 0) out.push([x, y - 1]);
+  if (y < SIZE - 1) out.push([x, y + 1]);
+  return out;
+}
+
+function maxSlopeClient(x, y) {
+  const t = at(world, x, y);
+  if (!t) return 0;
+  const e = tileElevation(t);
+  let m = 0;
+  for (const [nx, ny] of adjacentCoords(x, y)) {
+    const nb = at(world, nx, ny);
+    if (!nb || nb.terrain === 'water') continue;
+    m = Math.max(m, Math.abs(tileElevation(nb) - e));
+  }
+  return m;
+}
+
+function previewPlacement(x, y, kind) {
+  const def = TOOLS[kind];
+  if (!def || kind === 'inspect' || kind === 'bulldoze' || isTerrainTool(kind)) return null;
+  const [fw, fh] = footprintOf(kind);
+  const blockedCells = [];
+  let reason = '';
+  let tip = '';
+  if (def.kind === 'utility' || def.kind === 'erase') {
+    const t = at(world, x, y);
+    if (!t) return null;
+    const targetLevel = def.kind === 'erase' ? 0 : 2;
+    if (utilityLevel(t, def.field) === targetLevel) {
+      return { ok: false, noOp: true, reason: 'Already at this utility level', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    }
+    return { ok: true, reason: '', blockedCells: [], fw: 1, fh: 1 };
+  }
+  if (def.kind === 'road') {
+    const t = at(world, x, y);
+    if (!t) return null;
+    if (t.building || t.partOf) return { ok: false, reason: 'Clear building first', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.road === kind) return { ok: false, noOp: true, reason: 'Already built', blockedCells: [], fw: 1, fh: 1 };
+    if (t.track && t.track !== 'metro' && t.track !== 'tram') return { ok: false, reason: 'Reserved railway occupies tile', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.track === 'tram' && kind === 'highway') return { ok: false, reason: 'Expressways cannot hold tram tracks', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.terrain !== 'water' && maxSlopeClient(x, y) > 1) return { ok: false, reason: 'Slope too steep (>1 level)', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.terrain === 'water') tip = 'Builds bridge over waterway';
+    return { ok: true, reason: '', tip, blockedCells: [], fw: 1, fh: 1 };
+  }
+  if (def.kind === 'track') {
+    const t = at(world, x, y);
+    if (!t) return null;
+    if (t.track === kind) return { ok: false, noOp: true, reason: 'Track already here', blockedCells: [], fw: 1, fh: 1 };
+    if (t.track) return { ok: false, reason: 'Another track occupies tile', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (kind === 'tram' && !isLocalFront(t.road)) return { ok: false, reason: 'Needs local road, bike avenue or bus lane', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (kind !== 'metro' && kind !== 'tram' && (t.building || t.partOf || t.road)) return { ok: false, reason: 'Rail/LRT cannot cross roads or buildings', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (kind !== 'metro' && t.terrain !== 'water' && maxSlopeClient(x, y) > 1) return { ok: false, reason: 'Slope too steep (>1 level)', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.terrain === 'water' && kind !== 'metro') tip = 'Builds bridge over waterway';
+    return { ok: true, reason: '', tip, blockedCells: [], fw: 1, fh: 1 };
+  }
+  // Building (1x1 or 2x2)
+  if (x + fw > SIZE || y + fh > SIZE) {
+    return { ok: false, reason: 'Extends beyond map edge', blockedCells: [[x, y]], fw, fh };
+  }
+  const baseTile = at(world, x, y);
+  const baseElev = baseTile ? tileElevation(baseTile) : 0;
+  let hasLocalRoad = false, hasHighway = false, hasWater = false, hasTrack = false;
+  for (let dy = 0; dy < fh; dy++) {
+    for (let dx = 0; dx < fw; dx++) {
+      const cx = x + dx, cy = y + dy;
+      const ct = at(world, cx, cy);
+      if (!ct) { blockedCells.push([cx, cy]); continue; }
+      let cellBad = false;
+      if (ct.terrain === 'water') {
+        cellBad = true;
+        if (!reason) reason = 'Requires dry land';
+      } else if (ct.road || ct.building || ct.partOf || (ct.track && ct.track !== 'metro')) {
+        cellBad = true;
+        if (!reason) reason = 'Tile is occupied';
+      } else if (tileElevation(ct) !== baseElev) {
+        cellBad = true;
+        if (!reason) reason = 'Uneven terrain — flatten footprint first';
+      } else if (maxSlopeClient(cx, cy) > 1) {
+        cellBad = true;
+        if (!reason) reason = 'Slope too steep (>1 level)';
+      }
+      if (cellBad) blockedCells.push([cx, cy]);
+      if (def.mode && ct.track === def.mode) hasTrack = true;
+      for (const [nx, ny] of adjacentCoords(cx, cy)) {
+        if (nx >= x && nx < x + fw && ny >= y && ny < y + fh) continue;
+        const nb = at(world, nx, ny);
+        if (!nb) continue;
+        if (isLocalFront(nb.road)) hasLocalRoad = true;
+        else if (nb.road === 'highway') hasHighway = true;
+        if (nb.terrain === 'water') hasWater = true;
+        if (def.mode && nb.track === def.mode) hasTrack = true;
+      }
+    }
+  }
+  if (!reason && (kind === 'ferryTerminal' || kind === 'marina' || kind === 'cargoPort') && !hasWater) {
+    reason = 'Must border navigable river or canal';
+    for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) blockedCells.push([x + dx, y + dy]);
+  }
+  if (!reason) {
+    if (!hasLocalRoad && hasHighway) tip = 'Warning: Expressways do not allow building frontage';
+    else if (!hasLocalRoad) tip = 'Tip: Connect an adjacent local road to operate';
+    else if ((def.mode === 'rail' || def.mode === 'metro' || def.mode === 'lrt' || def.mode === 'tram') && !hasTrack) tip = `Tip: Place beside ${def.mode} track to connect`;
+  }
+  return { ok: blockedCells.length === 0 && !reason, reason, tip, blockedCells, fw, fh };
+}
+
+function updateToolInfo() {
+  const [fw, fh] = footprintOf(tool);
+  const fpLabel = fw > 1 || fh > 1 ? ` · ${fw}×${fh}` : '';
+  let statusHtml = '';
+  if (hover && at(world, hover.x, hover.y) && !isTerrainTool(tool) && tool !== 'inspect' && tool !== 'bulldoze') {
+    const pv = previewPlacement(hover.x, hover.y, tool);
+    if (pv) {
+      if (!pv.ok && !pv.noOp) statusHtml = `<div class="hover-status bad">✕ ${escHtml(pv.reason)}</div>`;
+      else if (pv.tip) statusHtml = `<div class="hover-status warn">! ${escHtml(pv.tip)}</div>`;
+      else if (pv.ok && (fw > 1 || fh > 1)) statusHtml = `<div class="hover-status ok">✓ ${fw}×${fh} footprint clear at (${hover.x}, ${hover.y})</div>`;
+    }
+  }
+  $('tool-info').innerHTML = `<b>${icons[tool] || '■'} ${escHtml(TOOLS[tool].name)}${fpLabel} ${TOOLS[tool].cost ? '· $' + TOOLS[tool].cost : ''}</b><small>${escHtml(TOOLS[tool].hint)}</small>${statusHtml}`;
+}
+
 function setTool(t) {
-  const prevKind = TOOLS[tool]?.kind;
   tool = t;
   if (TOOLS[t].field) {
     $('overlay').value = TOOLS[t].field;
+    autoOverlayActive = true;
     renderOverlayLegend();
   } else if (TOOLS[t].kind === 'terrain') {
     $('overlay').value = 'elevation';
+    autoOverlayActive = true;
     renderOverlayLegend();
-  } else if (prevKind === 'terrain' && $('overlay').value === 'elevation') {
-    $('overlay').value = 'normal';
+  } else if (autoOverlayActive) {
+    $('overlay').value = userOverlay;
+    autoOverlayActive = false;
     renderOverlayLegend();
   }
   if (!GROUPS[group].includes(t)) {
@@ -235,9 +391,7 @@ function setTool(t) {
     renderTools();
   }
   renderTerrainControls();
-  const [fw, fh] = footprintOf(t);
-  const fpLabel = fw > 1 || fh > 1 ? ` · ${fw}×${fh}` : '';
-  $('tool-info').innerHTML = `<b>${icons[t] || '■'} ${escHtml(TOOLS[t].name)}${fpLabel} ${TOOLS[t].cost ? '· $' + TOOLS[t].cost : ''}</b><small>${escHtml(TOOLS[t].hint)}</small>`;
+  updateToolInfo();
 }
 
 function toolSublabel(t) {
@@ -276,12 +430,12 @@ const fmtMoney = n => {
 };
 function renderStats() {
   $('stats').innerHTML = [
-    ['TREASURY', fmtMoney(world.money), world.money < 0 ? 'negative' : 'accent'],
-    ['RESIDENTS', fmt(analysis.population), ''],
-    ['JOBS · NOW', fmt(analysis.jobs), ''],
-    ['FOOD', fmt(world.food), ''],
-    ['GOODS', fmt(world.goods), '']
-  ].map(([l, v, c]) => `<div class="stat"><small>${l}</small><b class="${c}">${v}</b></div>`).join('');
+    ['TREASURY', fmtMoney(world.money), world.money < 0 ? 'negative' : 'accent', 'Available city funds'],
+    ['RESIDENTS', fmt(analysis.population), '', 'Total living residents'],
+    ['JOBS', fmt(analysis.jobs), '', 'Current operational job positions (live)'],
+    ['FOOD', fmt(world.food), '', 'Stored city food units'],
+    ['GOODS', fmt(world.goods), '', 'Stored manufactured goods']
+  ].map(([l, v, c, tip]) => `<div class="stat" title="${escHtml(tip)}"><small>${l}</small><b class="${c}">${v}</b></div>`).join('');
   $('date').textContent = `MONTH ${world.month}`;
   const net = Math.round(world.last.income - world.last.expense);
   $('balance').textContent = world.month ? (net === 0 ? '$0 last month' : `${net > 0 ? '+' : '−'}$${Math.abs(net).toLocaleString()} last month`) : 'No completed month';
@@ -297,9 +451,11 @@ function barRow(label, value, detail, warnAt = 30, dangerAt = 60) {
 }
 function objectives() {
   const active = t => world.tiles.some((c, i) => c.building === t && analysis.status.get(i)?.active);
+  const startLabel = analysis.roadLabels?.[64 * SIZE + 20];
+  const startRoadCount = startLabel >= 0 && analysis.groups?.[startLabel] ? analysis.groups[startLabel].cells.length : 0;
   return [
-    [world.tiles.filter(t => t.road).length > 21, 'Extend the starting road', 'Drag from the road at (20, 64).'],
-    [active('power') && active('water'), 'Connect essential services', 'Power, water and sewage connected through utility layers.'],
+    [startRoadCount > 21, 'Extend the starting road', 'Drag from the road at (20, 64).'],
+    [active('power') && active('water'), 'Connect essential services', 'Power, water & sewage connected (upgrade busy roads with Utilities mains).'],
     [active('farm') && active('factory'), 'Grow food and create jobs', 'Add a farm and an industry building.'],
     [analysis.population >= 24, 'Welcome 24 residents', 'Zone homes, then advance a few months.'],
     [world.last.income >= world.last.expense && world.month > 0, 'Balance the city budget', 'Residents and commerce provide income.'],
@@ -396,11 +552,18 @@ function renderPanel() {
     if (analysis.lines.length) {
       text += analysis.lines.map(l => {
         const stats = trips?.lines.find(s => s.id === l.id);
-        return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(l.mode.toUpperCase())} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${stats?.passengers ?? 0} one-way rides last month · ${l.capacity * 2} current monthly ride budget<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(l.id)} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(l.id)} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" title="Fit and highlight this service on the map">Show</button></div></div>`;
+        const rides = stats?.passengers ?? 0;
+        const isShown = focusedLine === l.id;
+        const zeroHint = l.fleet > 0 && world.month > 0 && rides === 0
+          ? '<br><span class="warning-text">0 rides last month — faster road/walk route available or jobs filled nearby; try lower fare, higher fleet or closer stops.</span>'
+          : '';
+        return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(l.mode.toUpperCase())} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month · ${l.capacity * 2} current monthly ride budget<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(l.id)} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(l.id)} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div></div>`;
       }).join('');
     }
     if (bad.length) {
-      text += `<div class="alert">${bad.length} building(s) need attention. ${bad.slice(0, 2).map(([i, s]) => `(${i % SIZE}, ${Math.floor(i / SIZE)}): ${escHtml(s.reason)}`).join(' · ')}</div>`;
+      const shown = showAllAttention ? bad : bad.slice(0, 3);
+      const toggleBtn = bad.length > 3 ? ` <button id="toggle-attention">${showAllAttention ? 'Show fewer' : `Show all ${bad.length}`}</button>` : '';
+      text += `<div class="alert"><b>${bad.length} building(s) need attention</b>${toggleBtn}<br>${shown.map(([i, s]) => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(TOOLS[world.tiles[i].building]?.name || 'Building')}: ${escHtml(s.reason)}`).join('<br>')}</div>`;
     }
     if (world.food < Math.max(20, analysis.population * 0.36)) {
       text += '<div class="alert">Food reserves are low. Add connected farms before expanding housing or sending aid.</div>';
@@ -408,8 +571,13 @@ function renderPanel() {
     if (world.money < 0) {
       text += '<div class="alert">Treasury is in debt. Pause, lower research funding, raise taxes, or use emergency demolition ($0 while in debt) to cut upkeep.</div>';
     }
-    text += '<canvas id="chart" width="240" height="55" aria-label="Population history"></canvas>';
+    const histMax = world.history.length ? Math.max(...world.history.map(p => p.population)) : 0;
+    const histMin = world.history.length ? Math.min(...world.history.map(p => p.population)) : 0;
+    text += `<div class="chart-head"><b>Population history</b><span>${world.history.length >= 2 ? `${fmt(histMin)}–${fmt(histMax)} (${world.history.length} mo)` : 'Advance 2+ months'}</span></div><canvas id="chart" width="240" height="55" aria-label="Population history"></canvas>`;
     $('panel-content').innerHTML = text;
+    if ($('toggle-attention')) {
+      $('toggle-attention').onclick = () => { showAllAttention = !showAllAttention; renderPanel(); };
+    }
     drawChart();
     bindLineButtons();
   } else if (panel === 'services') {
@@ -429,37 +597,46 @@ function renderPanel() {
 
     // --- Pollution Dashboard ---
     if (poll) {
-      text += `<h3>Pollution meters · live</h3><p class="description">${escHtml(poll.label)}. City average never hides worst hotspots.</p>`;
+      text += `<h3>Pollution meters · live</h3><p class="description">${escHtml(poll.label)}. Residential exposure (avg / max) shown alongside worst site hotspot.</p>`;
       const layers = [
-        ['Air', poll.air, 'airPollution'],
-        ['Water', poll.water, 'waterPollution'],
-        ['Soil (persistent)', poll.soil, 'soilPollution'],
-        ['Noise', poll.noise, 'noisePollution']
+        ['Air', poll.air, 'airPollution', 30],
+        ['Water', poll.water, 'waterPollution', 25],
+        ['Soil (persistent)', poll.soil, 'soilPollution', 20],
+        ['Noise', poll.noise, 'noisePollution', 35]
       ];
-      for (const [name, m, ov] of layers) {
-        const hotBtn = m.worstTile >= 0 && m.worstHotspot > 0 ? ` <button data-pollution-spot="${m.worstTile}" data-pollution-layer="${ov}">Hotspot</button>` : '';
-        const barVal = Math.max(m.worstHotspot, m.cityAverage);
-        text += barRow(`${name} (avg ${m.cityAverage.toFixed(1)} / max ${m.worstHotspot.toFixed(1)})`, barVal, `${m.affectedResidents} affected`, 30, 55);
-        const srcs = Object.entries(m.sources || {}).slice(0, 3).map(([k, v]) => `${escHtml(k)}: ${v}`).join(' · ');
-        const fallbackLabel = m.worstHotspot > 0 ? (ov === 'soilPollution' ? 'Persistent ground contamination' : 'Elevated exposure') : 'Clean';
-        text += `<div class="description">${srcs || fallbackLabel}${hotBtn}</div>`;
+      for (const [name, m, ov, thresh] of layers) {
+        const spotTile = m.worstTile >= 0 && m.worstHotspot > 0 ? m.worstTile : (m.siteTile >= 0 && (m.siteMax || 0) > 0 ? m.siteTile : -1);
+        const hotBtn = spotTile >= 0 ? `<button data-pollution-spot="${spotTile}" data-pollution-layer="${ov}">Hotspot</button>` : '';
+        const siteNote = (m.siteMax || 0) > m.worstHotspot + 0.5 ? ` · site max ${m.siteMax.toFixed(1)}` : '';
+        const barVal = Math.max(m.worstHotspot, m.cityAverage, m.siteMax || 0);
+        text += barRow(`${name} (res ${m.cityAverage.toFixed(1)} / max ${m.worstHotspot.toFixed(1)}${siteNote})`, barVal, `${m.affectedResidents} res ≥${thresh}`, 30, 55);
+        const entries = Object.entries(m.sources || {});
+        const totalSrc = entries.reduce((sum, [, v]) => sum + v, 0);
+        const srcs = totalSrc > 0
+          ? entries.sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${escHtml(k)} ${Math.max(1, Math.round(v / totalSrc * 100))}%`).join(' · ')
+          : '';
+        const fallbackLabel = barVal > 0 ? (ov === 'soilPollution' ? 'Persistent ground contamination' : 'Elevated exposure') : 'Clean';
+        text += `<div class="poll-meta"><span>${srcs || fallbackLabel}</span>${hotBtn}</div>`;
       }
-      text += metric('Carbon emissions (separate)', `${poll.carbon.monthlyEmissions.toFixed(1)} units/mo (${poll.carbon.perCapita.toFixed(2)}/res)`);
+      text += metric('Carbon emissions (separate)', `${poll.carbon.monthlyEmissions.toFixed(1)}/mo (${poll.carbon.perCapita.toFixed(2)}/res)`);
       const cleanBudget = world.policyPrograms?.cleanAir || 0;
-      text += `<div class="form-row"><label for="prog-cleanAir">Clean air & remediation: <b id="val-cleanAir">$${cleanBudget}/mo</b></label><input id="prog-cleanAir" type="range" min="0" max="200" step="25" value="${cleanBudget}"></div>`;
+      text += `<div class="form-row"><label for="prog-cleanAir">Clean air & remediation: <b id="val-cleanAir">$${cleanBudget}/mo</b></label><input id="prog-cleanAir" type="range" min="0" max="200" step="25" value="${cleanBudget}"><small class="description">Cuts air, water & carbon emissions up to 45% and doubles soil recovery.</small></div>`;
     }
 
     // --- Labor & Resentment Dashboard ---
     if (labor) {
       const stage = labor.unrestStage || 'calm';
       const pillCls = stage === 'riot' || stage === 'strike' ? 'danger' : stage === 'protest' || stage === 'grievances' ? 'warn' : '';
-      text += `<h3>Labor & stability <span class="pill ${pillCls}">${escHtml(stage)}</span></h3>`;
-      text += metric('Population (Working-age / Students / Retired)', `${labor.totalPopulation} (${labor.workingAge} / ${labor.students} / ${labor.retired})`);
-      text += metric('Labor force / Not in labor force', `${labor.laborForce} / ${labor.notInLaborForce} (${labor.participationRate.toFixed(1)}% part.)`);
-      text += metric('Employed / Unemployed seeking', `${labor.employed} / ${labor.unemployedSeeking}`);
-      text += metric('Unemployment rate (seeking ÷ labor force)', `${labor.unemploymentRate.toFixed(1)}% · ${labor.totalVacancies} vacancies`);
+      text += `<h3>Labor & stability · last month <span class="pill ${pillCls}">${escHtml(stage)}</span></h3>`;
+      text += metric('Population (Work / Stud / Ret)', `${labor.totalPopulation} (${labor.workingAge}/${labor.students}/${labor.retired})`);
+      text += metric('Labor force / Not in LF', `${labor.laborForce} / ${labor.notInLaborForce} (${labor.participationRate.toFixed(1)}%)`);
+      text += metric('Employed / Seeking work', `${labor.employed} / ${labor.unemployedSeeking}`);
+      text += metric('Unemployment rate · vacancies', `${labor.unemploymentRate.toFixed(1)}% · ${labor.totalVacancies} open`);
       if (labor.skillShortage > 0) text += metric('Skill-mismatch vacancies', labor.skillShortage);
-      text += barRow(`Resentment index (${labor.resentmentDelta >= 0 ? '+' : ''}${labor.resentmentDelta.toFixed(1)}/mo)`, labor.resentment, `${labor.resentment.toFixed(1)} / 100`, 35, 65);
+      text += barRow(`Resentment (${labor.resentmentDelta >= 0 ? '+' : ''}${labor.resentmentDelta.toFixed(1)}/mo)`, labor.resentment, `${labor.resentment.toFixed(1)} / 100`, 35, 65);
+      if (labor.grievancePressure > 0 || labor.reliefOffset > 0 || labor.resentment > 0) {
+        text += `<p class="description">Monthly change: grievances +${(labor.grievancePressure || 0).toFixed(1)} · relief −${(labor.reliefOffset || 0).toFixed(1)} · net ${labor.resentmentDelta >= 0 ? '+' : ''}${labor.resentmentDelta.toFixed(1)}/mo</p>`;
+      }
       if (labor.grievances?.length) {
         text += labor.grievances.map(g => `<div class="ledger"><b>${escHtml(g.cause)}</b> (+${g.contribution} pressure · ${g.affectedResidents} residents)<br>${escHtml(g.detail)}</div>`).join('');
       }
@@ -471,15 +648,17 @@ function renderPanel() {
       }
       const trBudget = world.policyPrograms?.training || 0;
       const relBudget = world.policyPrograms?.relief || 0;
-      text += `<div class="form-row"><label for="prog-training">Workforce training: <b id="val-training">$${trBudget}/mo</b></label><input id="prog-training" type="range" min="0" max="300" step="25" value="${trBudget}"></div>`;
-      text += `<div class="form-row"><label for="prog-relief">Targeted citizen relief: <b id="val-relief">$${relBudget}/mo</b></label><input id="prog-relief" type="range" min="0" max="300" step="25" value="${relBudget}"></div>`;
+      text += `<div class="form-row"><label for="prog-training">Workforce training: <b id="val-training">$${trBudget}/mo</b></label><input id="prog-training" type="range" min="0" max="300" step="25" value="${trBudget}"><small class="description">Raises effective skill level for aerospace/tech jobs and eases unemployment friction.</small></div>`;
+      text += `<div class="form-row"><label for="prog-relief">Targeted citizen relief: <b id="val-relief">$${relBudget}/mo</b></label><input id="prog-relief" type="range" min="0" max="300" step="25" value="${relBudget}"><small class="description">Directly lowers monthly resentment while you fix underlying shortages or taxes.</small></div>`;
     }
 
     // --- Utilities ---
     text += '<h3>Utilities · current network</h3>' +
-      metric('Power: available / demand', `${u.power.available.toFixed(1)} / ${u.power.demand.toFixed(1)}`) +
+      metric('Power: generated / demand', `${u.power.available.toFixed(1)} / ${u.power.demand.toFixed(1)}`) +
+      ((u.power.storageCapacity || 0) > 0 ? metric('Batteries: stored / discharge', `${(u.power.stored || 0).toFixed(1)}/${u.power.storageCapacity.toFixed(0)} · −${(u.power.discharged || 0).toFixed(1)}/mo`) : '') +
       metric('Power deliverable', u.power.delivered.toFixed(1)) +
       metric('Water: pumping / demand', `${u.water.available.toFixed(1)} / ${u.water.demand.toFixed(1)}`) +
+      ((u.water.storageCapacity || 0) > 0 ? metric('Tanks: stored / discharge', `${(u.water.stored || 0).toFixed(1)}/${u.water.storageCapacity.toFixed(0)} · −${(u.water.discharged || 0).toFixed(1)}/mo`) : '') +
       metric('Water deliverable', u.water.delivered.toFixed(1)) +
       metric('Sewage treated / generated', `${u.sewage.treated.toFixed(1)} / ${u.sewage.demand.toFixed(1)}`);
     for (const field of ['cable', 'pipe', 'sewer']) {
@@ -491,7 +670,7 @@ function renderPanel() {
           return level && n >= cap - 1e-6;
         }).slice(0, 3);
         if (points.length) {
-          text += `<div class="alert">Saturated ${field} conduits: ${points.map(([i]) => `<button data-utility-point="${i}" data-utility-layer="${field}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}.</div>`;
+          text += `<div class="alert">Saturated ${field} conduits (upgrade in Utilities): ${points.map(([i]) => `<button data-utility-point="${i}" data-utility-layer="${field}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}</div>`;
         }
       }
     }
@@ -500,14 +679,28 @@ function renderPanel() {
     for (const [type, name] of [['school', 'Schools'], ['police', 'Police'], ['fire', 'Fire department']]) {
       text += `<div class="civic-budget"><label>${name}<input aria-label="${type} funding" id="budget-${type}" data-draft-key="budget-${type}" type="number" min="0" max="150" step="10" value="${world.civicBudget[type]}"></label><span>%</span><button data-civic-budget="${type}">Apply</button></div>`;
     }
-    text += '<p class="description">Funding 0 suspends service and leaves a $2/month maintenance cost. Coverage follows connected roads up to 24 steps.</p>';
+    text += '<p class="description">Funding 0 suspends service ($2/month standby). Coverage follows connected roads up to 24 steps, serving nearest homes first.</p>';
     if (c) {
       text += '<h3>Civic services · last month</h3>' +
         metric('Students enrolled / children', `${c.enrolled} / ${c.children}`) +
         metric('Education index', c.meanEducation.toFixed(1) + ' / 100') +
-        metric('Residents: police / fire coverage', `${Math.floor(c.policeCovered)} / ${Math.floor(c.fireCovered)}`) +
-        metric('Crime losses / displaced residents', `$${c.crimeLoss} / ${c.displaced}`);
-      text += c.facilities.map(f => `<div class="ledger"><b>${escHtml(TOOLS[f.type].name)} (${f.i % SIZE}, ${Math.floor(f.i / SIZE)})</b><br>Staff ${f.staffed.toFixed(1)} / ${f.staffRequired} · load ${f.load} / ${f.capacity}${f.type === 'school' ? ' students' : ' residents'}<br>${f.type === 'fire' ? (world.civicBudget.fire === 0 ? 'No funded engines' : f.vehicles + ' engines available at month end') + '<br>' : ''}${f.active ? 'Service funded; staffing determines effective capacity' : 'Service unavailable / unfunded'}</div>`).join('');
+        metric('Police / fire covered', `${Math.floor(c.policeCovered)} / ${Math.floor(c.fireCovered)} res`) +
+        metric('Crime losses / displaced', `$${c.crimeLoss} / ${c.displaced}`);
+      text += c.facilities.map(f => {
+        let engineLine = '';
+        if (f.type === 'fire') {
+          if (world.civicBudget.fire === 0) engineLine = 'No funded engines<br>';
+          else {
+            const total = f.vehiclesTotal ?? f.vehicles;
+            const dispatched = Math.max(0, total - f.vehicles);
+            const noun = f.vehicles === 1 ? 'engine' : 'engines';
+            engineLine = dispatched > 0
+              ? `${f.vehicles} of ${total} ${noun} idle (${dispatched} dispatched to fire)<br>`
+              : `${f.vehicles} ${noun} ready<br>`;
+          }
+        }
+        return `<div class="ledger"><b>${escHtml(TOOLS[f.type].name)} (${f.i % SIZE}, ${Math.floor(f.i / SIZE)})</b><br>Staff ${f.staffed.toFixed(1)} / ${f.staffRequired} · load ${f.load} / ${f.capacity}${f.type === 'school' ? ' students' : ' residents'}<br>${engineLine}${f.active ? 'Service funded; staffing determines effective capacity' : 'Service unavailable / unfunded'}</div>`;
+      }).join('');
     } else {
       text += '<div class="alert">Build schools, police and fire stations beside supplied roads, then advance a month to hire staff and measure coverage.</div>';
     }
@@ -537,8 +730,10 @@ function renderPanel() {
         camera = { x: selected % SIZE + 0.5, y: Math.floor(selected / SIZE) + 0.5 };
         zoom = Math.max(24, zoom);
         $('overlay').value = btn.dataset.pollutionLayer;
+        userOverlay = btn.dataset.pollutionLayer;
+        autoOverlayActive = false;
         renderOverlayLegend();
-        renderInspector();
+        focusInspector();
       };
     });
   } else if (panel === 'venues') {
@@ -549,17 +744,17 @@ function renderPanel() {
     let text = '<span class="eyebrow">VISITOR ECONOMY & GATEWAYS</span><h2>Culture, trade & travel.</h2><p class="description">Tourists are distinct from residents. Attendance depends on venues, hotels, external links, transit, safety and clean air.</p>';
     text += metric('Destination appeal · live', `${ta.appeal.toFixed(1)} / 100`) +
       metric('City reputation', `${(tr?.reputation ?? ta.reputation).toFixed(1)} / 100`) +
-      metric('Hotel capacity', `${ta.hotelCapacity} rooms (${ta.hotels} hotels)`) +
-      metric('Venues (Expo / Concert / Mall / Landmark)', `${ta.expos} / ${ta.concerts} / ${ta.malls} / ${ta.landmarks}`);
+      metric('Hotel rooms', `${ta.hotelCapacity} (${ta.hotels} hotels)`) +
+      metric('Expo / Concert / Mall / Lmk', `${ta.expos}/${ta.concerts}/${ta.malls}/${ta.landmarks}`);
     if (tr && (tr.tourists > 0 || tr.revenue > 0 || tr.completedEvents?.length)) {
       text += '<h3>Tourism · last month</h3>' +
-        metric('Total visitors (distinct from residents)', tr.tourists) +
-        metric('Overnight hotel / day trippers', `${tr.overnightGuests} / ${tr.dayTrippers}`) +
-        metric('Business / event / VIP visitors', `${tr.businessVisitors} / ${tr.eventAttendees} / ${tr.premiumVisitors}`) +
-        metric('Event departure surge / denied access', `${tr.departureSurge} / ${tr.deniedAccess}`) +
-        metric('Visitor revenue / ops + booking', `$${fmt(tr.revenue)} / $${fmt(tr.operatingCost + (tr.bookingSpend || 0))}`);
+        metric('Total visitors', `${tr.tourists} (non-res)`) +
+        metric('Hotel / day trippers', `${tr.overnightGuests} / ${tr.dayTrippers}`) +
+        metric('Segments (overlap): Biz/Ev/VIP', `${tr.businessVisitors}/${tr.eventAttendees}/${tr.premiumVisitors}`) +
+        metric('Departure surge / denied', `${tr.departureSurge} / ${tr.deniedAccess}`) +
+        metric('Revenue / ops + booking', `$${fmt(tr.revenue)} / $${fmt(tr.operatingCost + (tr.bookingSpend || 0))}`);
       if (tr.mallGoodsSold > 0 || tr.mallRedirectedShops > 0) {
-        text += metric('Mall goods sold / redirected from shops', `${tr.mallGoodsSold.toFixed(1)} / $${tr.mallRedirectedShops.toFixed(0)}`);
+        text += metric('Mall goods / shop shift', `${tr.mallGoodsSold.toFixed(1)} / $${tr.mallRedirectedShops.toFixed(0)}`);
       }
     } else {
       text += '<div class="alert">Build Hotels, Expo centres, Concert halls, Large malls or Designer landmarks in the Venues category, connect roads & utilities, then schedule events.</div>';
@@ -606,12 +801,12 @@ function renderPanel() {
     // --- Space Sector ---
     text += `<h3>Space & reusable rockets</h3><p class="description">Build a Space R&D campus, Launch complex, and Recovery & refurb pad (Air, Sea & Space tab). Education accelerates R&D; facilities must adopt unlocked blueprints.</p>`;
     text += metric('Adopted launch stage', `${escHtml(sa.stageName)} (${sp.adoptedStage}/5)`) +
-      metric('Facilities (Campus / Pad / Recovery)', `${sa.hasCampus ? '✓' : '—'} / ${sa.hasLaunchComplex ? '✓' : '—'} / ${sa.hasRecoveryPad ? '✓' : '—'}`) +
-      metric('Ready / refurbishing rockets', `${sa.readyVehicles} / ${sa.refurbishing}`) +
-      metric('Launches (success / recoveries)', `${sp.launchesTotal} (${sp.launchesSuccess} / ${sp.recoveries})`) +
-      metric('Space P&L (Revenue / Spend)', `$${fmt(sp.totalRevenue || 0)} / $${fmt(sp.totalSpend || 0)}`) +
-      metric('Cost per payload / Market share', `${sa.costPerPayloadUnit ? '$' + sa.costPerPayloadUnit : '—'} · ${sa.marketShare.toFixed(0)}%`) +
-      metric('Regional wins (You vs Rivals)', `${sp.playerWins || 0} vs ${sp.rivalWins || 0} (Harbor Orbital / Highland)`);
+      metric('Campus / Pad / Recovery', `${sa.hasCampus ? '✓' : '—'} / ${sa.hasLaunchComplex ? '✓' : '—'} / ${sa.hasRecoveryPad ? '✓' : '—'}`) +
+      metric('Ready / refurb rockets', `${sa.readyVehicles} / ${sa.refurbishing}`) +
+      metric('Launches (ok / recov)', `${sp.launchesTotal} (${sp.launchesSuccess}/${sp.recoveries})`) +
+      metric('Space rev / spend', `$${fmt(sp.totalRevenue || 0)} / $${fmt(sp.totalSpend || 0)}`) +
+      metric('Cost/payload · Share', `${sa.costPerPayloadUnit ? '$' + sa.costPerPayloadUnit : '—'} · ${sa.marketShare.toFixed(0)}%`) +
+      metric('Wins (You vs Rivals)', `${sp.playerWins || 0} vs ${sp.rivalWins || 0}`);
     if (sa.nextStageName) {
       text += `<div class="meter"><span style="width:${sp.research || 0}%"></span></div><div class="description">Next blueprint: ${escHtml(sa.nextStageName)} (${Math.floor(sp.research || 0)}%)</div>`;
     }
@@ -624,16 +819,25 @@ function renderPanel() {
     if (activeVehicles.length) {
       text += activeVehicles.slice(-4).map(v => `<div class="ledger"><b>${escHtml(v.name)}</b> · ${escHtml(v.status)}${v.status === 'refurbishing' ? ` (${v.refurbMonths} mo)` : ''}<br>Flights ${v.flights}/${v.maxFlights} · Spend $${fmt(v.totalSpent)}</div>`).join('');
     }
+    const stageCaps = [[0, 0], [10, 0.78], [16, 0.90], [20, 0.90], [28, 0.94], [40, 0.97]];
+    const hasQualifyingRocket = c => (sp.vehicles || []).some(v => {
+      if (v.status !== 'ready') return false;
+      const [p, rel] = stageCaps[v.stage] || [0, 0];
+      return p >= c.payloadUnits && rel >= c.minReliability;
+    });
+    const fmtContractStatus = st => ({ rival_won: 'Won by rival', completed: 'Completed ✓', failed: 'Failed', cancelled: 'Withdrawn', open: 'Open', accepted: 'Accepted' }[st] || st);
     const openOrAccepted = (sp.contracts || []).filter(c => c.status === 'open' || c.status === 'accepted');
     if (openOrAccepted.length) {
       text += '<h3>Launch contracts</h3>' + openOrAccepted.map(c => {
         const capWarn = sp.adoptedStage === 0 || (sa.stagePayload || 0) < c.payloadUnits || (sa.stageReliability || 0) < c.minReliability;
-        return `<div class="ledger"><b>#${c.id} ${escHtml(c.title)}</b> (${escHtml(c.customer)})<br>${c.payloadUnits} payload · min ${Math.round(c.minReliability * 100)}% rel · $${fmt(c.payout)} payout · $${fmt(c.penalty)} penalty · due M${c.deadlineMonth}${capWarn ? '<br><span class="warning-text">Requires higher launch stage for payload/reliability</span>' : ''}<div class="inline-actions">${c.status === 'open' ? `<button data-space-accept="${c.id}">Accept</button>` : `<button data-space-launch="${c.id}" class="primary">Launch mission</button>`}</div></div>`;
+        const canLaunch = c.status === 'accepted' && sa.hasLaunchComplex && hasQualifyingRocket(c);
+        const launchBlock = !sa.hasLaunchComplex ? 'Needs active Launch complex' : !canLaunch ? `Needs ready rocket (≥${c.payloadUnits}p, ≥${Math.round(c.minReliability * 100)}% rel)` : '';
+        return `<div class="ledger"><b>#${c.id} ${escHtml(c.title)}</b> (${escHtml(c.customer)})<br>${c.payloadUnits} payload · min ${Math.round(c.minReliability * 100)}% rel · $${fmt(c.payout)} payout · $${fmt(c.penalty)} penalty · due M${c.deadlineMonth}${capWarn ? '<br><span class="warning-text">Requires higher launch stage for payload/reliability</span>' : ''}${c.status === 'accepted' && launchBlock ? `<br><span class="warning-text">${escHtml(launchBlock)}</span>` : ''}<div class="inline-actions">${c.status === 'open' ? `<button data-space-accept="${c.id}">Accept</button>` : `<button data-space-launch="${c.id}" class="primary" ${canLaunch ? '' : 'disabled'} title="${escHtml(launchBlock)}">Launch mission</button><button data-space-cancel="${c.id}">Withdraw</button>`}</div></div>`;
       }).join('');
     }
     const recentDone = (sp.contracts || []).filter(c => c.status !== 'open' && c.status !== 'accepted').slice(-4).reverse();
     if (recentDone.length) {
-      text += '<h3>Recent regional outcomes</h3>' + recentDone.map(c => `<div class="ledger">#${c.id} ${escHtml(c.title)} · <b>${escHtml(c.status)}</b>${c.winner ? ' (' + escHtml(c.winner) + ')' : ''}</div>`).join('');
+      text += '<h3>Recent regional outcomes</h3>' + recentDone.map(c => `<div class="ledger">#${c.id} ${escHtml(c.title)} · <b>${escHtml(fmtContractStatus(c.status))}</b>${c.winner ? ' (' + escHtml(c.winner) + ')' : ''}</div>`).join('');
     }
 
     // --- Resource Redirection ---
@@ -641,28 +845,31 @@ function renderPanel() {
 
     $('panel-content').innerHTML = text;
     $('tax').oninput = e => ($('tax-value').textContent = e.target.value + '%');
-    $('tax').onchange = e => sendCommand('policy', { field: 'tax', value: Number(e.target.value) });
+    $('tax').onchange = e => sendCommand('policy', { field: 'tax', value: Number(e.target.value) }).then(r => toast(r.reason));
     $('funding').oninput = e => ($('funding-value').textContent = '$' + e.target.value);
-    $('funding').onchange = e => sendCommand('policy', { field: 'funding', value: Number(e.target.value) });
+    $('funding').onchange = e => sendCommand('policy', { field: 'funding', value: Number(e.target.value) }).then(r => toast(r.reason));
     $('space-budget').oninput = e => ($('space-budget-val').textContent = '$' + e.target.value + '/mo');
     $('space-budget').onchange = e => sendCommand('space', { action: 'budget', value: Number(e.target.value) }).then(r => toast(r.reason));
     if ($('space-adopt')) $('space-adopt').onclick = () => sendCommand('space', { action: 'adopt', value: 0 }).then(r => toast(r.reason));
     if ($('space-build')) $('space-build').onclick = () => sendCommand('space', { action: 'build_vehicle', value: 0 }).then(r => toast(r.reason));
     document.querySelectorAll('[data-space-accept]').forEach(b => (b.onclick = () => sendCommand('space', { action: 'accept_contract', value: Number(b.dataset.spaceAccept) }).then(r => toast(r.reason))));
     document.querySelectorAll('[data-space-launch]').forEach(b => (b.onclick = () => sendCommand('space', { action: 'launch', value: Number(b.dataset.spaceLaunch) }).then(r => toast(r.reason))));
+    document.querySelectorAll('[data-space-cancel]').forEach(b => (b.onclick = () => sendCommand('space', { action: 'cancel_contract', value: Number(b.dataset.spaceCancel) }).then(r => toast(r.reason))));
     const preview = () => {
       const r = $('resource').value;
       const reserve = r === 'food' ? analysis.transfer.foodReserve : 0;
       const available = r === 'food' ? analysis.transfer.foodAvailable : analysis.transfer.goodsAvailable;
       const amount = Number($('amount').value);
+      const validAmt = Number.isFinite(amount) && amount > 0 && amount <= available;
       $('transfer-preview').textContent = `Available surplus: ${available} ${r} · protected reserve: ${reserve} · transport: $${Number.isFinite(amount) && amount > 0 ? amount * 2 : 0}`;
+      $('dispatch').disabled = available <= 0 || !validAmt;
     };
     $('resource').onchange = preview;
     $('amount').oninput = preview;
     preview();
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Multi-cell landmarks, venues, ports, airports and launch pads occupy <b>2×2 square-grid footprints</b> and need level dry land.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram. For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors that feed rail stations. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (citywide average AND worst hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. Escape selects Inspect. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>*128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> cannot cross roads — use underground <b>Metro</b> to pass beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -691,7 +898,7 @@ function renderPanel() {
     button.onclick = () => {
       selected = Number(button.dataset.incident);
       camera = { x: selected % SIZE + 0.5, y: Math.floor(selected / SIZE) + 0.5 };
-      renderInspector();
+      focusInspector();
     };
   });
   document.querySelectorAll('[data-utility-point]').forEach(button => {
@@ -700,8 +907,10 @@ function renderPanel() {
       camera = { x: selected % SIZE + 0.5, y: Math.floor(selected / SIZE) + 0.5 };
       zoom = Math.max(24, zoom);
       $('overlay').value = button.dataset.utilityLayer;
+      userOverlay = button.dataset.utilityLayer;
+      autoOverlayActive = false;
       renderOverlayLegend();
-      renderInspector();
+      focusInspector();
     };
   });
 }
@@ -709,7 +918,14 @@ function renderPanel() {
 function bindLineButtons() {
   document.querySelectorAll('[data-show-line]').forEach(button => {
     button.onclick = () => {
-      const line = analysis.lines.find(l => l.id === button.dataset.showLine);
+      const id = button.dataset.showLine;
+      if (focusedLine === id) {
+        focusedLine = null;
+        renderPanel();
+        toast('Route highlight cleared.');
+        return;
+      }
+      const line = analysis.lines.find(l => l.id === id);
       if (!line?.path.length) return;
       focusedLine = line.id;
       let x0 = SIZE, x1 = 0, y0 = SIZE, y1 = 0;
@@ -722,6 +938,7 @@ function bindLineButtons() {
       const r = canvas.getBoundingClientRect();
       camera = { x: (x0 + x1) / 2 + 0.5, y: (y0 + y1) / 2 + 0.5 };
       zoom = Math.max(5, Math.min(40, (r.width - 100) / (x1 - x0 + 5), (r.height - 250) / (y1 - y0 + 5)));
+      renderPanel();
       toast('Line highlighted. Press Play to watch its vehicles.');
     };
   });
@@ -730,13 +947,16 @@ function bindLineButtons() {
       const id = button.dataset.applyLine;
       const inputs = [...document.querySelectorAll('[data-line-id]')].filter(i => i.dataset.lineId === id);
       const values = inputs.map(i => ({ field: i.dataset.config, value: Number(i.value) }));
-      if (values.some(({ field, value }) => !Number.isInteger(value) || value < 0 || value > (field === 'fleet' ? 8 : 10))) {
-        return toast('Fleet must be 0–8 and fare $0–10.');
-      }
       draftInputs.delete('line-fleet-' + id);
       draftInputs.delete('line-fare-' + id);
+      inputs.forEach(i => (i.dataset.dirty = 'false'));
+      if (values.some(({ field, value }) => !Number.isInteger(value) || value < 0 || value > (field === 'fleet' ? 8 : 10))) {
+        renderPanel();
+        return toast('Fleet must be 0–8 and fare $0–10.');
+      }
       sendCommand('line', { id, fleet: values.find(v => v.field === 'fleet').value, fare: values.find(v => v.field === 'fare').value }).then(r => {
         if (r.ok) toast(r.reason);
+        else renderPanel();
       });
     };
   });
@@ -751,7 +971,9 @@ function renderInspector() {
   const t = world.tiles[anchor];
   const rawTile = world.tiles[selected];
   const s = analysis.status.get(anchor);
-  const name = t.building ? TOOLS[t.building].name : rawTile.road ? TOOLS[rawTile.road].name : rawTile.track ? TOOLS[rawTile.track].name : rawTile.surface ? ({ trees: 'Planted woodland', plaza: 'Public plaza', pond: 'Decorative pond (non-navigable)' }[rawTile.surface] || rawTile.surface) : rawTile.terrain === 'water' ? 'Navigable river / canal' : 'Open land';
+  const isBridge = rawTile.terrain === 'water' && (rawTile.road || (rawTile.track && rawTile.track !== 'metro'));
+  const baseName = t.building ? TOOLS[t.building].name : rawTile.road ? TOOLS[rawTile.road].name : rawTile.track ? TOOLS[rawTile.track].name : rawTile.surface ? ({ trees: 'Planted woodland', plaza: 'Public plaza', pond: 'Decorative pond (non-navigable)' }[rawTile.surface] || rawTile.surface) : rawTile.terrain === 'water' ? 'Navigable river / canal' : 'Open land';
+  const name = !t.building && isBridge ? `${baseName} (Bridge)` : baseName;
   const line = analysis.lines.find(l => l.stations.includes(anchor));
   const layers = ['cable', 'pipe', 'sewer'].map(f => {
     const level = utilityLevel(rawTile, f);
@@ -766,12 +988,36 @@ function renderInspector() {
   const bookedEv = analysis.tourism?.upcomingEvents?.find(ev => ev.venueTile === anchor && ev.month === world.month + 1);
   const eventCost = t.building === 'expo' ? 400 : 280;
   const soilStatus = poll?.soilRising ? ' · Soil rising (active emitter)' : poll?.recoveryMonths ? ` · Soil recovery ~${poll.recoveryMonths} mo` : '';
+  let statusLine = '';
+  if (s) {
+    const suspendedStation = line && line.fleet === 0;
+    const statusText = suspendedStation ? 'Service suspended (0 vehicles — raise Fleet in City guide)' : s.reason;
+    const isWarn = !s.active || suspendedStation;
+    statusLine = '<br>Road: ' + (s.road ? 'connected' : 'missing') + ' · Power: ' + (s.power ? 'yes' : 'no') + ' · Water: ' + (s.water ? 'yes' : 'no') + ' · Sewer: ' + (s.sewer ? 'yes' : 'no') + '<br><span class="' + (isWarn ? 'warning-text' : '') + '">' + (isWarn ? '! ' : '✓ ') + escHtml(statusText) + '</span>';
+  }
+  let outputLine = '';
+  if (s && (s.powerOutput > 0 || s.waterOutput > 0 || s.sewageOutput > 0)) {
+    const parts = [];
+    if (s.powerOutput > 0) parts.push(`Generating ${s.powerOutput.toFixed(1)} power/mo` + (t.building === 'solar' ? ` (month ${(world.month % 12) + 1}/12 cycle)` : ''));
+    if (s.waterOutput > 0) parts.push(`Pumping ${s.waterOutput.toFixed(1)} water/mo`);
+    if (s.sewageOutput > 0) parts.push(`Treating up to ${s.sewageOutput.toFixed(1)} sewage/mo`);
+    outputLine = '<br>' + parts.join(' · ');
+  }
+  let isolatedHomeNote = '';
+  if (t.building === 'home' && s?.active && s.component >= 0) {
+    const grp = analysis.groups[s.component];
+    const hasTransitOnComp = analysis.lines.some(l => l.fleet > 0 && l.stations.some(st => analysis.status.get(st)?.component === s.component));
+    if (grp && grp.jobs === 0 && !hasTransitOnComp) {
+      isolatedHomeNote = '<br><span class="warning-text">! Isolated road network (0 reachable jobs) — connect to jobs or transit so residents move in.</span>';
+    }
+  }
   $('inspector').innerHTML = `<b>${escHtml(name)}</b> · (${selected % SIZE}, ${Math.floor(selected / SIZE)}) · Elev ${elev}` +
     (rawTile.partOf ? ` (part of ${anchor % SIZE}, ${Math.floor(anchor / SIZE)})` : '') +
+    (isBridge ? '<br>Bridge over navigable waterway (ferries pass beneath)' : '') +
     (rawTile.surface ? `<br>Surface: ${rawTile.surface === 'pond' ? 'Decorative pond (not a reservoir)' : escHtml(rawTile.surface)}` : '') +
     (rawTile.track ? '<br>Track: ' + escHtml(TOOLS[rawTile.track].name) : '') +
     (rawTile.road ? '<br>Street: ' + escHtml(TOOLS[rawTile.road].name) : '') +
-    (s ? '<br>Road: ' + (s.road ? 'connected' : 'missing') + ' · Power: ' + (s.power ? 'yes' : 'no') + ' · Water: ' + (s.water ? 'yes' : 'no') + '<br><span class="' + (s.active ? '' : 'warning-text') + '">' + (s.active ? '✓ ' : '! ') + escHtml(s.reason) + '</span>' : '') +
+    statusLine + outputLine + isolatedHomeNote +
     `<br>${layers}` +
     (s ? `<br>Power ${s.powerDelivered.toFixed(2)} / ${s.powerDemand.toFixed(2)} · Water ${s.waterDelivered.toFixed(2)} / ${s.waterDemand.toFixed(2)}<br>Sewage ${s.sewageTreated.toFixed(2)} / ${s.sewageDemand.toFixed(2)}` : '') +
     (poll ? `<br>Pollution (live): Air ${poll.air} · Water ${poll.water} · Soil ${poll.soil} · Noise ${poll.noise}` + (poll.causes?.length ? `<br>Sources: ${poll.causes.map(escHtml).join(', ')}` : '') + soilStatus : '') +
@@ -781,7 +1027,7 @@ function renderInspector() {
     (movement ? '<br>Last-month arrivals: ' + movement.arrived + ' · departures: ' + movement.departed + ' · displaced: ' + movement.displaced + '<br>' + Object.entries(movement.causes).map(([cause, n]) => escHtml(cause) + ': ' + n).join(' · ') : '') +
     (c ? '<br>Last-month students: ' + c.students + '/' + c.children + ' · Police ' + Math.round(c.police * 100) + '% · Fire ' + Math.round(c.fire * 100) + '%' : '') +
     (t.building === 'home' ? '<br>Education: ' + (t.education || 0).toFixed(1) + (t.fire ? ' · FIRE: ' + t.fire + '/3 unresolved updates' : '') : '') +
-    (line ? '<br>Passenger service: ' + (line.fleet ? line.fleet + (line.fleet === 1 ? ' vehicle · ' : ' vehicles · ') + line.headway.toFixed(1) + ' min headway' : 'suspended') : '') +
+    (line ? '<br>Passenger service: ' + (line.fleet ? line.fleet + (line.fleet === 1 ? ' vehicle · ' : ' vehicles · ') + line.headway.toFixed(1) + ' min headway' : 'suspended (0 vehicles)') : '') +
     (t.building === 'home' ? '<br>Residents: ' + t.pop + (world.last.transport?.journeys.find(j => j.home === anchor) ? '<br>Last commute: ' + escHtml(world.last.transport.journeys.find(j => j.home === anchor).mode) : '') : '') +
     ((t.building === 'expo' || t.building === 'concert') && s?.active ? `<div class="inline-actions">${bookedEv ? `<button disabled>Booked for M${world.month + 1}</button><button id="insp-cancel-event">Cancel (50% refund)</button>` : `<button id="insp-book-event">Schedule ${t.building} ($${eventCost})</button>`}</div>` : '');
   if ($('insp-book-event')) {
@@ -792,6 +1038,17 @@ function renderInspector() {
   }
 }
 
+function isNoOpTile(x, y, kind) {
+  const t = at(world, x, y);
+  const def = TOOLS[kind];
+  if (!t || !def) return false;
+  if (def.kind === 'road') return t.road === kind;
+  if (def.kind === 'track') return t.track === kind;
+  if (def.kind === 'utility') return utilityLevel(t, def.field) === 2;
+  if (def.kind === 'erase') return utilityLevel(t, def.field) === 0;
+  return false;
+}
+
 async function action(x, y, silent = false) {
   const tile = at(world, x, y);
   if (!tile) return;
@@ -799,7 +1056,7 @@ async function action(x, y, silent = false) {
   $('tile-x').value = x;
   $('tile-y').value = y;
   if (tool === 'inspect') {
-    renderInspector();
+    focusInspector();
     return;
   }
   if (isTerrainTool(tool)) {
@@ -808,6 +1065,7 @@ async function action(x, y, silent = false) {
     return;
   }
   const result = await sendCommand('build', { placements: [{ x, y, tool }] });
+  if (result.ok) dragBuiltCount++;
   if (!silent) toast(result.reason);
 }
 
@@ -819,25 +1077,37 @@ function stroke(to) {
   if (lastCell && lastCell.x === to.x && lastCell.y === to.y) return;
   if (isTerrainTool(tool)) {
     lastCell = to;
-    sendCommand('terrain', { x: to.x, y: to.y, radius: terrainRadius, tool, targetElevation: terrainTarget });
+    sendCommand('terrain', { x: to.x, y: to.y, radius: terrainRadius, tool, targetElevation: terrainTarget }).then(r => { if (r.ok) toast(r.reason); });
     return;
   }
   const placements = [];
+  const pushIfNeeded = (px, py) => {
+    if (at(world, px, py) && !isNoOpTile(px, py, tool)) {
+      placements.push({ x: px, y: py, tool });
+    }
+  };
   if (!lastCell) {
-    placements.push({ ...to, tool });
+    pushIfNeeded(to.x, to.y);
   } else {
     let { x, y } = lastCell;
     while (x !== to.x) {
       x += Math.sign(to.x - x);
-      if (at(world, x, y)) placements.push({ x, y, tool });
+      pushIfNeeded(x, y);
     }
     while (y !== to.y) {
       y += Math.sign(to.y - y);
-      if (at(world, x, y)) placements.push({ x, y, tool });
+      pushIfNeeded(x, y);
     }
   }
   lastCell = to;
-  if (placements.length) sendCommand('build', { placements });
+  if (placements.length) {
+    sendCommand('build', { placements }).then(r => {
+      if (r.ok) {
+        dragBuiltCount += placements.length;
+        toast(r.reason);
+      }
+    });
+  }
 }
 
 canvas.oncontextmenu = e => e.preventDefault();
@@ -845,15 +1115,27 @@ canvas.onpointerdown = e => {
   canvas.focus();
   canvas.setPointerCapture(e.pointerId);
   drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.button === 1 || e.shiftKey };
+  dragStartedNoOp = false;
+  dragBuiltCount = 0;
   if (!drag.pan) {
     const p = screenTile(e);
-    action(p.x, p.y);
+    if (at(world, p.x, p.y) && isNoOpTile(p.x, p.y, tool)) {
+      // Allow dragging smoothly from an existing road/track/utility without immediately flashing "Already built."
+      dragStartedNoOp = true;
+      selected = p.y * SIZE + p.x;
+      $('tile-x').value = p.x;
+      $('tile-y').value = p.y;
+      renderInspector();
+    } else {
+      action(p.x, p.y);
+    }
     lastCell = p;
   }
 };
 canvas.onpointermove = e => {
   hover = screenTile(e);
   if (isTerrainTool(tool) && hover) fetchTerrainPreview(hover.x, hover.y);
+  else updateToolInfo();
   if (!drag) return;
   if (drag.pan) {
     camera.x -= (e.clientX - drag.x) / zoom;
@@ -865,8 +1147,15 @@ canvas.onpointermove = e => {
     stroke(hover);
   }
 };
-canvas.onpointerup = canvas.onpointercancel = () => { drag = null; lastCell = null; };
-canvas.onpointerleave = () => { hover = null; };
+canvas.onpointerup = canvas.onpointercancel = () => {
+  if (dragStartedNoOp && dragBuiltCount === 0 && lastCell && at(world, lastCell.x, lastCell.y)) {
+    toast(TOOLS[tool]?.kind === 'utility' || TOOLS[tool]?.kind === 'erase' ? 'Utility layer already has that level.' : 'Already built.');
+  }
+  drag = null;
+  lastCell = null;
+  dragStartedNoOp = false;
+};
+canvas.onpointerleave = () => { hover = null; updateToolInfo(); };
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   zoom = Math.max(5, Math.min(55, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
@@ -883,18 +1172,48 @@ mini.onclick = e => {
 $('home-view').onclick = () => { camera = { x: 22, y: 64 }; zoom = 23; };
 $('zoom-in').onclick = () => (zoom = Math.min(55, zoom * 1.2));
 $('zoom-out').onclick = () => (zoom = Math.max(5, zoom / 1.2));
+function parseCoords() {
+  const sx = $('tile-x').value.trim(), sy = $('tile-y').value.trim();
+  if (sx === '' || sy === '') return null;
+  const x = Number(sx), y = Number(sy);
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !at(world, x, y)) return null;
+  return { x, y };
+}
 $('place').onclick = () => {
-  const x = Number($('tile-x').value), y = Number($('tile-y').value);
-  if (!Number.isInteger(x) || !Number.isInteger(y) || !at(world, x, y)) return toast('Enter whole-number coordinates from 0 to 127.');
-  action(x, y);
+  const c = parseCoords();
+  if (!c) return toast('Enter whole-number coordinates from 0 to 127.');
+  action(c.x, c.y);
 };
 $('go').onclick = () => {
-  const x = Number($('tile-x').value), y = Number($('tile-y').value);
-  if (!Number.isInteger(x) || !Number.isInteger(y) || !at(world, x, y)) return toast('Enter whole-number coordinates from 0 to 127.');
-  camera = { x: x + 0.5, y: y + 0.5 };
-  selected = y * SIZE + x;
-  renderInspector();
+  const c = parseCoords();
+  if (!c) return toast('Enter whole-number coordinates from 0 to 127.');
+  camera = { x: c.x + 0.5, y: c.y + 0.5 };
+  selected = c.y * SIZE + c.x;
+  focusInspector();
 };
+function resetCity() {
+  if (confirm('Start a new server city? This replaces the live city for all connected views. The manual checkpoint is retained.')) {
+    sendCommand('reset').then(r => {
+      if (r.ok) {
+        selected = null;
+        focusedLine = null;
+        draftInputs.clear();
+        camera = { x: 22, y: 64 };
+        toast(r.reason);
+      }
+    });
+  }
+}
+if ($('new-city')) $('new-city').onclick = resetCity;
+const fileLabel = document.querySelector('.file-button');
+if (fileLabel) {
+  fileLabel.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      $('import').click();
+    }
+  };
+}
 $('save').onclick = () => sendCommand('save').then(r => toast(r.reason));
 $('load').onclick = () => sendCommand('load').then(r => toast(r.reason));
 $('export').onclick = () => {
@@ -923,7 +1242,7 @@ function syncPlay() {
 }
 $('pause').onclick = () => sendCommand('run', { paused: !runtime.paused });
 $('speed').onchange = e => sendCommand('speed', { speed: Number(e.target.value) });
-$('step').onclick = () => sendCommand('step');
+$('step').onclick = () => { clearToast(); sendCommand('step'); };
 document.querySelectorAll('[data-panel]').forEach(b => {
   b.onclick = () => {
     panel = b.dataset.panel;
@@ -934,9 +1253,10 @@ document.querySelectorAll('[data-panel]').forEach(b => {
 window.addEventListener('keydown', e => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   const k = e.key.toLowerCase();
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'escape'].includes(k)) {
+  if (['w', 'a', 's', 'd', 'b', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'escape'].includes(k)) {
     e.preventDefault();
     if (k === 'escape') setTool('inspect');
+    if (k === 'b') setTool('bulldoze');
     if (k === 'w' || k === 'arrowup') camera.y -= 3;
     if (k === 's' || k === 'arrowdown') camera.y += 3;
     if (k === 'a' || k === 'arrowleft') camera.x -= 3;
@@ -1094,14 +1414,41 @@ function draw(now) {
 
       if (t.road) {
         const wide = t.road === 'highway' ? 0.91 : 0.7;
-        ctx.fillStyle = t.terrain === 'water' ? '#4b5557' : '#6d7778';
+        const onWater = t.terrain === 'water';
+        if (onWater) {
+          // Bridge shadow & stone/steel abutments over navigable waterway
+          ctx.fillStyle = '#1b354088';
+          ctx.fillRect(px + zoom * 0.04, py + zoom * 0.16, zoom * 0.92, zoom * 0.84);
+          ctx.fillStyle = '#3d4a50';
+          ctx.fillRect(px + zoom * (1 - wide) / 2 - 1.5, py + zoom * (1 - wide) / 2 - 1.5, zoom * wide + 3, zoom * wide + 3);
+        }
+        ctx.fillStyle = onWater ? '#546166' : '#6d7778';
         ctx.fillRect(px + zoom * (1 - wide) / 2, py + zoom * (1 - wide) / 2, zoom * wide, zoom * wide);
-        ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : '#6d7778';
+        ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : (onWater ? '#546166' : '#6d7778');
         ctx.lineWidth = zoom * (t.road === 'highway' ? 0.8 : 0.58);
         ctx.lineCap = 'butt';
         for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
           if (at(world, x + dx, y + dy)?.road) {
             ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+          }
+        }
+        if (onWater) {
+          ctx.strokeStyle = '#d3dfe3';
+          ctx.lineWidth = Math.max(1.2, zoom * 0.06);
+          const horiz = at(world, x - 1, y)?.road || at(world, x + 1, y)?.road;
+          const vert = at(world, x, y - 1)?.road || at(world, x, y + 1)?.road;
+          const pad = zoom * (1 - wide) / 2;
+          if (horiz || !vert) {
+            ctx.beginPath();
+            ctx.moveTo(px, py + pad); ctx.lineTo(px + zoom, py + pad);
+            ctx.moveTo(px, py + zoom - pad); ctx.lineTo(px + zoom, py + zoom - pad);
+            ctx.stroke();
+          }
+          if (vert) {
+            ctx.beginPath();
+            ctx.moveTo(px + pad, py); ctx.lineTo(px + pad, py + zoom);
+            ctx.moveTo(px + zoom - pad, py); ctx.lineTo(px + zoom - pad, py + zoom);
+            ctx.stroke();
           }
         }
         ctx.strokeStyle = t.road === 'highway' ? '#e8d8a2' : t.road === 'busLane' ? '#fff0cf' : '#c8cec3';
@@ -1115,6 +1462,13 @@ function draw(now) {
         ctx.setLineDash([]);
       }
       if (t.track) {
+        if (t.terrain === 'water' && t.track !== 'metro') {
+          ctx.fillStyle = '#33464f';
+          ctx.fillRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
+          ctx.strokeStyle = '#c9d7db';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
+        }
         ctx.strokeStyle = TOOLS[t.track].color;
         ctx.lineWidth = zoom * 0.15;
         ctx.setLineDash(t.track === 'metro' ? [3, 2] : []);
@@ -1169,11 +1523,18 @@ function draw(now) {
         ctx.fillText(icons[t.building] || '■', px + wPx * 0.48, py + hPx * (fw > 1 ? 0.56 : 0.72));
       }
       const s = analysis.status.get(idx);
+      if (overlay === 'services' && s) {
+        ctx.fillStyle = s.active ? 'rgba(88,214,141,0.34)' : 'rgba(235,95,75,0.46)';
+        ctx.fillRect(px + 1, py + 1, wPx - 2, hPx - 2);
+        ctx.strokeStyle = s.active ? '#58d68d' : '#ff7b6b';
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(px + 2, py + 2, wPx - 4, hPx - 4);
+      }
       if (overlay === 'services' || (s && !s.active)) {
-        ctx.fillStyle = s?.active ? '#d8ea9a' : '#e9b581';
-        ctx.beginPath(); ctx.arc(px + wPx - zoom * 0.15, py + zoom * 0.16, Math.max(3, zoom * 0.15), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = s?.active ? '#58d68d' : '#e99f62';
+        ctx.beginPath(); ctx.arc(px + wPx - zoom * 0.15, py + zoom * 0.16, Math.max(3.2, zoom * 0.16), 0, Math.PI * 2); ctx.fill();
         if (zoom >= 17) {
-          ctx.fillStyle = '#24392d';
+          ctx.fillStyle = '#182b23';
           ctx.font = 'bold 9px system-ui';
           ctx.fillText(s?.active ? '✓' : '!', px + wPx - zoom * 0.15, py + zoom * 0.16 + 3);
         }
@@ -1196,12 +1557,14 @@ function draw(now) {
         ctx.beginPath(); ctx.arc(px + zoom * 0.25, py + zoom * 0.22, Math.max(3.5, zoom * 0.14), 0, Math.PI * 2); ctx.fill();
       }
       if (t.fire) {
-        ctx.fillStyle = '#f06c42';
-        ctx.beginPath(); ctx.arc(px + zoom * 0.8, py + zoom * 0.2, Math.max(4, zoom * 0.2), 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff3cf';
-        ctx.font = 'bold 10px system-ui';
+        ctx.fillStyle = '#e84824';
+        ctx.beginPath(); ctx.arc(px + zoom * 0.78, py + zoom * 0.22, Math.max(5, zoom * 0.24), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffe57f';
+        ctx.beginPath(); ctx.arc(px + zoom * 0.78, py + zoom * 0.24, Math.max(2.5, zoom * 0.12), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#24140d';
+        ctx.font = 'bold 9px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText('!', px + zoom * 0.8, py + zoom * 0.2 + 3);
+        ctx.fillText('F', px + zoom * 0.78, py + zoom * 0.22 + 3);
       }
     }
   }
@@ -1226,11 +1589,18 @@ function draw(now) {
           ctx.beginPath(); ctx.arc(px + zoom / 2, py + zoom / 2, zoom * 0.13, 0, Math.PI * 2); ctx.stroke();
         }
       }
-      if (['schoolCoverage', 'safetyCoverage'].includes(overlay) && t.building === 'home' && t.pop > 0) {
+      if (['schoolCoverage', 'policeCoverage', 'fireCoverage', 'safetyCoverage'].includes(overlay) && t.building === 'home' && t.pop > 0) {
         const c = world.last.civic?.coverage[idx];
-        const covered = c && (overlay === 'schoolCoverage' ? c.students >= c.children : c.police >= 0.75 && c.fire >= 0.75);
-        ctx.strokeStyle = covered ? '#d8ea9a' : '#eaa17b';
-        ctx.lineWidth = 3;
+        const covered = c && (
+          overlay === 'schoolCoverage' ? c.students >= c.children
+            : overlay === 'policeCoverage' ? c.police >= 0.75
+            : overlay === 'fireCoverage' ? c.fire >= 0.75
+            : c.police >= 0.75 && c.fire >= 0.75
+        );
+        ctx.fillStyle = covered ? 'rgba(88,214,141,0.22)' : 'rgba(234,132,96,0.26)';
+        ctx.fillRect(px + 1, py + 1, zoom - 2, zoom - 2);
+        ctx.strokeStyle = covered ? '#58d68d' : '#f08c5c';
+        ctx.lineWidth = 2.6;
         ctx.strokeRect(px + 2, py + 2, zoom - 4, zoom - 4);
       }
       if (overlay.endsWith('Pollution') && analysis.pollution) {
@@ -1265,31 +1635,48 @@ function draw(now) {
     }
   }
 
-  // Visible unrest marker on map when protests/strikes/riots are active
+  // Visible unrest marker on map when protests/strikes/riots are active (dashed ring distinct from fire badge)
   const unrestEv = world.last.labor?.activeEvent;
   if (unrestEv && unrestEv.location >= 0 && world.unrestStage && world.unrestStage !== 'calm') {
     const ux = (unrestEv.location % SIZE + 0.5 - left) * zoom;
     const uy = (Math.floor(unrestEv.location / SIZE) + 0.5 - top) * zoom;
-    ctx.strokeStyle = world.unrestStage === 'riot' || world.unrestStage === 'strike' ? '#f06c42' : '#f0be7a';
+    ctx.save();
+    ctx.strokeStyle = world.unrestStage === 'riot' || world.unrestStage === 'strike' ? '#e8569c' : '#f0be7a';
     ctx.lineWidth = 2.5;
+    ctx.setLineDash([4, 3]);
     ctx.beginPath();
-    ctx.arc(ux, uy, zoom * (0.55 + (paused ? 0 : Math.sin(visualClock * 6) * 0.1)), 0, Math.PI * 2);
+    ctx.arc(ux, uy, zoom * (0.62 + (paused ? 0 : Math.sin(visualClock * 6) * 0.1)), 0, Math.PI * 2);
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   if (focusedLine) {
     const line = analysis.lines.find(l => l.id === focusedLine);
     if (line) {
-      ctx.strokeStyle = lineColors[line.mode] || '#e8b56a';
-      ctx.lineWidth = 5;
-      ctx.globalAlpha = 0.55;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
       line.path.forEach((i, n) => {
         const x = (i % SIZE + 0.5 - left) * zoom, y = (Math.floor(i / SIZE) + 0.5 - top) * zoom;
         n ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       });
+      ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+      ctx.lineWidth = Math.max(7, zoom * 0.36);
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.strokeStyle = lineColors[line.mode] || '#e8b56a';
+      ctx.lineWidth = Math.max(4, zoom * 0.2);
+      ctx.stroke();
+      for (const st of line.stations) {
+        const sx = (st % SIZE + 0.5 - left) * zoom, sy = (Math.floor(st / SIZE) + 0.5 - top) * zoom;
+        ctx.fillStyle = '#13242b';
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(5, zoom * 0.28), 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
     } else focusedLine = null;
   }
 
@@ -1298,7 +1685,8 @@ function draw(now) {
   function vehicle(path, phase, color, length = 1) {
     if (path.length < 2) return;
     const span = path.length - 1;
-    const cycle = phase % (span * 2);
+    const period = span * 2;
+    const cycle = ((phase % period) + period) % period;
     const along = cycle <= span ? cycle : span * 2 - cycle;
     const i = Math.min(span - 1, Math.floor(along)), fraction = along - i;
     const p = point(path[i]), q = point(path[i + 1]), angle = Math.atan2(q.y - p.y, q.x - p.x);
@@ -1345,13 +1733,32 @@ function draw(now) {
     ctx.strokeRect((anc % SIZE - left) * zoom + 1, (Math.floor(anc / SIZE) - top) * zoom + 1, zoom * fw - 2, zoom * fh - 2);
   }
   if (hover && at(world, hover.x, hover.y)) {
-    ctx.fillStyle = tool === 'bulldoze' ? '#f2877755' : '#edf6d24d';
     if (isTerrainTool(tool) && terrainRadius > 0) {
       const span = terrainRadius * 2 + 1;
+      ctx.fillStyle = '#edf6d24d';
       ctx.fillRect((hover.x - terrainRadius - left) * zoom, (hover.y - terrainRadius - top) * zoom, zoom * span, zoom * span);
+      ctx.strokeStyle = '#d8ea9a';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect((hover.x - terrainRadius - left) * zoom, (hover.y - terrainRadius - top) * zoom, zoom * span, zoom * span);
+    } else if (tool === 'bulldoze' || tool === 'inspect' || isTerrainTool(tool)) {
+      ctx.fillStyle = tool === 'bulldoze' ? '#f2877755' : '#edf6d24d';
+      ctx.fillRect((hover.x - left) * zoom, (hover.y - top) * zoom, zoom, zoom);
     } else {
+      const pv = previewPlacement(hover.x, hover.y, tool);
       const [fw, fh] = footprintOf(tool);
-      ctx.fillRect((hover.x - left) * zoom, (hover.y - top) * zoom, zoom * fw, zoom * fh);
+      const hx = (hover.x - left) * zoom, hy = (hover.y - top) * zoom;
+      const valid = !pv || pv.ok;
+      ctx.fillStyle = valid ? 'rgba(138, 224, 152, 0.28)' : 'rgba(238, 98, 84, 0.28)';
+      ctx.fillRect(hx, hy, zoom * fw, zoom * fh);
+      if (pv && pv.blockedCells?.length) {
+        ctx.fillStyle = 'rgba(240, 78, 62, 0.48)';
+        for (const [bx, by] of pv.blockedCells) {
+          ctx.fillRect((bx - left) * zoom + 1, (by - top) * zoom + 1, zoom - 2, zoom - 2);
+        }
+      }
+      ctx.strokeStyle = valid ? (pv?.tip ? '#f0be7a' : '#8ae098') : '#ff6b5a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hx + 1, hy + 1, zoom * fw - 2, zoom * fh - 2);
     }
   }
   // Blit cached minimap + viewport box!
@@ -1365,23 +1772,41 @@ function draw(now) {
 function renderOverlayLegend() {
   const mode = $('overlay').value;
   const legend = document.querySelector('.map-legend');
-  if (['cable', 'pipe', 'sewer'].includes(mode)) {
-    legend.innerHTML = `<span>Viewing ${mode} network · thin local / thick main · inspect flow</span>`;
+  if (mode === 'cable') {
+    legend.innerHTML = '<span>Viewing Power (cable) network · thin local (24) / thick main (120)</span>';
+  } else if (mode === 'pipe') {
+    legend.innerHTML = '<span>Viewing Water (pipe) network · thin local (12) / thick main (60)</span>';
+  } else if (mode === 'sewer') {
+    legend.innerHTML = '<span>Viewing Sewer network · thin local (12) / thick main (60)</span>';
+  } else if (mode === 'services') {
+    legend.innerHTML = '<span><i style="background:#58d68d"></i>Operational</span><span><i style="background:#ff7b6b"></i>Missing road or utility</span>';
+  } else if (mode === 'roads') {
+    legend.innerHTML = '<span><i style="background:#8fef9e"></i>Connected to map edge</span><span><i style="background:#f6ae6a"></i>Isolated road network</span>';
   } else if (mode.endsWith('Coverage')) {
-    legend.innerHTML = '<span>Last month · green = covered / orange = shortfall · advance to update</span>';
+    const label = mode === 'schoolCoverage' ? 'School' : mode === 'policeCoverage' ? 'Police' : mode === 'fireCoverage' ? 'Fire' : 'Police & Fire';
+    legend.innerHTML = `<span>${label} (last month) · <i style="background:#58d68d"></i>covered <i style="background:#f08c5c"></i>shortfall</span>`;
   } else if (mode.endsWith('Pollution')) {
-    legend.innerHTML = '<span>Live exposure · yellow moderate / orange elevated / red severe · inspect tile for causes</span>';
+    legend.innerHTML = '<span>Live exposure · <i style="background:#e8d068"></i>moderate <i style="background:#ed924a"></i>elevated <i style="background:#e24c44"></i>severe</span>';
   } else if (mode === 'elevation') {
-    legend.innerHTML = '<span>Terrain elevation (0–6) · red = steep slope (>1 level)</span>';
+    legend.innerHTML = '<span>Terrain elevation (0–6) · <i style="background:#e8604c"></i>steep slope (&gt;1 level)</span>';
   } else {
-    legend.innerHTML = '<span><i style="background:#78b88d"></i>Homes</span><span><i style="background:#68afcb"></i>Commerce</span><span><i style="background:#d7a05f"></i>Industry</span><span><i style="background:#c8b9ed"></i>Services</span>';
+    legend.innerHTML = '<span><i style="background:#78b88d"></i>Homes</span><span><i style="background:#68afcb"></i>Commerce</span><span><i style="background:#d7a05f"></i>Industry</span><span><i style="background:#b0c96b"></i>Farms</span><span><i style="background:#c8b9ed"></i>Services</span>';
   }
 }
-$('overlay').onchange = renderOverlayLegend;
+$('overlay').onchange = () => {
+  userOverlay = $('overlay').value;
+  autoOverlayActive = false;
+  renderOverlayLegend();
+};
 
 renderTools();
 setTool('road');
 refresh();
+const initLoadBtn = $('load');
+if (initLoadBtn) {
+  initLoadBtn.disabled = !runtime.hasCheckpoint;
+  initLoadBtn.title = runtime.hasCheckpoint ? 'Restore the server checkpoint' : 'Save a server checkpoint first';
+}
 document.body.dataset.loading = 'false';
 $('boot-status')?.remove();
 syncPlay();

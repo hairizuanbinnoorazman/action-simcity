@@ -8,6 +8,8 @@ type PollutionMetric struct {
 	CityAverage       float64            `json:"cityAverage"`
 	WorstHotspot      float64            `json:"worstHotspot"`
 	WorstTile         int                `json:"worstTile"`
+	SiteMax           float64            `json:"siteMax,omitempty"`
+	SiteTile          int                `json:"siteTile"`
 	AffectedResidents int                `json:"affectedResidents"`
 	Sources           map[string]float64 `json:"sources"`
 }
@@ -135,6 +137,9 @@ func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
 	case "mall":
 		return pollutionEmitter{noise: 14, carbon: 6, radius: 4, sourceID: srcVenues}
 	case "launchComplex":
+		if w.Space == nil || (w.Space.AdoptedStage == 0 && w.Space.LaunchesTotal == 0) {
+			return pollutionEmitter{air: 4 * cleanFactor, noise: 10, carbon: 4 * cleanFactor, radius: 3, sourceID: srcSpace}
+		}
 		return pollutionEmitter{air: 32 * cleanFactor, soil: 6.0 * cleanFactor, noise: 56, carbon: 44 * cleanFactor, radius: 10, sourceID: srcSpace}
 	case "recoveryPad":
 		return pollutionEmitter{air: 12 * cleanFactor, noise: 32, carbon: 14 * cleanFactor, radius: 7, sourceID: srcSpace}
@@ -213,9 +218,9 @@ func spreadCombined(air, water, soil, noise []float64, causeMask []uint32, cx, c
 	}
 }
 
-func soilDecayRate(w *World, t *Tile) float64 {
+func soilDecayRate(w *World, t *Tile, activePark bool) float64 {
 	decay := 1.0
-	if t.Surface == "trees" || t.Building == "park" {
+	if t.Surface == "trees" || activePark {
 		decay += 0.8
 	}
 	if w.PolicyPrograms["cleanAir"] > 0 {
@@ -366,10 +371,10 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 
 	out := &PollutionAnalysis{
 		Report: PollutionReport{
-			Air:    PollutionMetric{WorstTile: -1, Sources: roundSourceMap(airSources)},
-			Water:  PollutionMetric{WorstTile: -1, Sources: roundSourceMap(waterSources)},
-			Soil:   PollutionMetric{WorstTile: -1, Sources: roundSourceMap(soilSources)},
-			Noise:  PollutionMetric{WorstTile: -1, Sources: roundSourceMap(noiseSources)},
+			Air:    PollutionMetric{WorstTile: -1, SiteTile: -1, Sources: roundSourceMap(airSources)},
+			Water:  PollutionMetric{WorstTile: -1, SiteTile: -1, Sources: roundSourceMap(waterSources)},
+			Soil:   PollutionMetric{WorstTile: -1, SiteTile: -1, Sources: roundSourceMap(soilSources)},
+			Noise:  PollutionMetric{WorstTile: -1, SiteTile: -1, Sources: roundSourceMap(noiseSources)},
 			Carbon: CarbonReport{Sources: roundSourceMap(carbonSources)},
 			Label:  "Live modeled exposure (abstract index 0–100; carbon separate)",
 		},
@@ -413,12 +418,33 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 			out.homeMax[i] = float32(maxV)
 		}
 
+		// Track overall worst developed/contaminated site across the whole map so non-residential hotspots aren't hidden!
+		if t.Building != "" || t.SoilPollution >= 1 {
+			if aV > out.Report.Air.SiteMax {
+				out.Report.Air.SiteMax = round1(aV)
+				out.Report.Air.SiteTile = i
+			}
+			if wV > out.Report.Water.SiteMax {
+				out.Report.Water.SiteMax = round1(wV)
+				out.Report.Water.SiteTile = i
+			}
+			if sV > out.Report.Soil.SiteMax {
+				out.Report.Soil.SiteMax = round1(sV)
+				out.Report.Soil.SiteTile = i
+			}
+			if nV > out.Report.Noise.SiteMax {
+				out.Report.Noise.SiteMax = round1(nV)
+				out.Report.Noise.SiteTile = i
+			}
+		}
+
 		// Store tile exposure for buildings (>= 1) or visible overlay tiles (>= 5).
 		if includeTileMap && (maxV >= 5 || (t.Building != "" && maxV >= 1) || t.SoilPollution >= 1) {
 			rec := 0
 			rising := false
 			if t.SoilPollution > 0.1 {
-				netDeposit := soilDep[i]*0.45 - soilDecayRate(w, t)
+				activePark := t.Building == "park" && a.Status[i] != nil && a.Status[i].Active
+				netDeposit := soilDep[i]*0.45 - soilDecayRate(w, t, activePark)
 				if netDeposit >= -0.05 {
 					rising = true
 				} else {
@@ -513,7 +539,8 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 		t := &w.Tiles[i]
 		dep := deposit[i] * 0.45
 		if dep > 0 || t.SoilPollution > 0 {
-			decay := soilDecayRate(w, t)
+			activePark := t.Building == "park" && a.Status[i] != nil && a.Status[i].Active
+			decay := soilDecayRate(w, t, activePark)
 			net := dep - decay*0.6
 			if dep == 0 {
 				net = -decay

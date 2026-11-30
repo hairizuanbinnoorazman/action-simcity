@@ -134,22 +134,29 @@ type UtilityService struct {
 	WaterDelivered float64 `json:"waterDelivered"`
 	SewageDemand   float64 `json:"sewageDemand"`
 	SewageTreated  float64 `json:"sewageTreated"`
+	PowerOutput    float64 `json:"powerOutput,omitempty"`
+	WaterOutput    float64 `json:"waterOutput,omitempty"`
+	SewageOutput   float64 `json:"sewageOutput,omitempty"`
 }
 type PowerReport struct {
-	Available  float64 `json:"available"`
-	Generated  float64 `json:"generated"`
-	Demand     float64 `json:"demand"`
-	Delivered  float64 `json:"delivered"`
-	Charged    float64 `json:"charged"`
-	Discharged float64 `json:"discharged"`
+	Available       float64 `json:"available"`
+	Generated       float64 `json:"generated"`
+	Demand          float64 `json:"demand"`
+	Delivered       float64 `json:"delivered"`
+	Charged         float64 `json:"charged"`
+	Discharged      float64 `json:"discharged"`
+	Stored          float64 `json:"stored,omitempty"`
+	StorageCapacity float64 `json:"storageCapacity,omitempty"`
 }
 type WaterReport struct {
-	Available  float64 `json:"available"`
-	Pumped     float64 `json:"pumped"`
-	Demand     float64 `json:"demand"`
-	Delivered  float64 `json:"delivered"`
-	Charged    float64 `json:"charged"`
-	Discharged float64 `json:"discharged"`
+	Available       float64 `json:"available"`
+	Pumped          float64 `json:"pumped"`
+	Demand          float64 `json:"demand"`
+	Delivered       float64 `json:"delivered"`
+	Charged         float64 `json:"charged"`
+	Discharged      float64 `json:"discharged"`
+	Stored          float64 `json:"stored,omitempty"`
+	StorageCapacity float64 `json:"storageCapacity,omitempty"`
 }
 type SewageReport struct {
 	Capacity float64 `json:"capacity"`
@@ -521,6 +528,18 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	}
 	sewage := solveUtility(w, "sewer", treatment, sewageDemand, nil)
 	out := UtilityAnalysis{Services: map[int]UtilityService{}, NetworkUsage: map[string]map[int]float64{"cable": combineUsage(power.used, powerCharge.used), "pipe": combineUsage(water.used, waterCharge.used), "sewer": sewage.used}, BatteryChanges: []Change{}, TankChanges: []Change{}}
+	genCap := map[int]float64{}
+	for _, g := range generators {
+		genCap[g.i] = g.amount
+	}
+	pumpCap := map[int]float64{}
+	for _, p := range pumps {
+		pumpCap[p.i] = p.amount
+	}
+	treatCap := map[int]float64{}
+	for _, s := range treatment {
+		treatCap[s.i] = s.amount
+	}
 	for i, t := range w.Tiles {
 		if status[i] == nil {
 			continue
@@ -531,7 +550,20 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 			ratio = .1
 		}
 		waste := water.delivered[i] * ratio
-		out.Services[i] = UtilityService{powered(i), water.delivered[i] >= d-1e-7, sewage.delivered[i] >= waste-1e-7, p, power.delivered[i], d, water.delivered[i], waste, sewage.delivered[i]}
+		out.Services[i] = UtilityService{
+			Power:          powered(i),
+			Water:          water.delivered[i] >= d-1e-7,
+			Sewer:          sewage.delivered[i] >= waste-1e-7,
+			PowerDemand:    p,
+			PowerDelivered: power.delivered[i],
+			WaterDemand:    d,
+			WaterDelivered: water.delivered[i],
+			SewageDemand:   waste,
+			SewageTreated:  sewage.delivered[i],
+			PowerOutput:    genCap[i],
+			WaterOutput:    pumpCap[i],
+			SewageOutput:   treatCap[i],
+		}
 	}
 	r := &out.Report
 	r.Power.Delivered = sumValues(power.delivered)
@@ -545,6 +577,8 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	}
 	for _, s := range batteries {
 		r.Power.Discharged += power.supplied[s.i]
+		r.Power.Stored += s.stored
+		r.Power.StorageCapacity += 24
 		out.BatteryChanges = append(out.BatteryChanges, Change{s.i, powerCharge.delivered[s.i] - power.supplied[s.i]})
 	}
 	r.Water.Delivered = sumValues(water.delivered)
@@ -558,6 +592,8 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	}
 	for _, s := range tanks {
 		r.Water.Discharged += water.supplied[s.i]
+		r.Water.Stored += s.stored
+		r.Water.StorageCapacity += 24
 		out.TankChanges = append(out.TankChanges, Change{s.i, waterCharge.delivered[s.i] - water.supplied[s.i]})
 	}
 	for _, s := range treatment {

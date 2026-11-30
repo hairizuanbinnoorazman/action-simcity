@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"sort"
 )
@@ -49,6 +50,8 @@ type LaborReport struct {
 	Sectors           []SectorEmployment `json:"sectors"`
 	Resentment        float64            `json:"resentment"`
 	ResentmentDelta   float64            `json:"resentmentDelta"`
+	GrievancePressure float64            `json:"grievancePressure,omitempty"`
+	ReliefOffset      float64            `json:"reliefOffset,omitempty"`
 	UnrestStage       string             `json:"unrestStage"`
 	Grievances        []Grievance        `json:"grievances"`
 	ActiveEvent       *UnrestEvent       `json:"activeEvent,omitempty"`
@@ -332,11 +335,12 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 			contrib *= math.Max(0.55, 1.0-float64(w.PolicyPrograms["training"])/450.0)
 		}
 		pressure += contrib
+		aff := minInt(rep.TotalPopulation, rep.UnemployedSeeking*2)
 		grievances = append(grievances, Grievance{
 			Cause:             "Unemployment",
 			Contribution:      round1(contrib),
-			AffectedResidents: minInt(rep.TotalPopulation, rep.UnemployedSeeking*2),
-			Detail:            "Job seekers cannot reach open jobs; expand employment, transit or job training.",
+			AffectedResidents: aff,
+			Detail:            fmt.Sprintf("%d job seekers (~%d household residents); expand jobs, transit or training.", rep.UnemployedSeeking, aff),
 		})
 	}
 
@@ -417,7 +421,7 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 		}
 	}
 
-	// 6. Safety / crime incidents
+	// 6. Safety / crime incidents & civic service neglect
 	if civic != nil && rep.TotalPopulation >= 50 && civic.CrimeLoss > 0 {
 		contrib := 6.0
 		pressure += contrib
@@ -428,10 +432,52 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 			Detail:            "Unpoliced neighborhoods suffered recent thefts.",
 		})
 	}
+	if civic != nil && rep.TotalPopulation >= 40 {
+		if civic.Displaced > 0 {
+			contrib := 10.0
+			pressure += contrib
+			grievances = append(grievances, Grievance{
+				Cause:             "Uncontrolled fires",
+				Contribution:      contrib,
+				AffectedResidents: civic.Displaced,
+				Detail:            "Homes burned down without fire response; fund and staff fire stations.",
+			})
+		}
+		cutServices := 0
+		cutAffected := 0
+		hasType := map[string]bool{}
+		for _, f := range civic.Facilities {
+			hasType[f.Type] = true
+		}
+		if hasType["school"] && CivicFunding(w, "school") < 50 && civic.Children > 0 && civic.Enrolled < civic.Children {
+			cutServices++
+			cutAffected = maxInt(cutAffected, civic.Children-civic.Enrolled)
+		}
+		if hasType["police"] && CivicFunding(w, "police") < 50 && int(civic.PoliceCovered) < rep.TotalPopulation {
+			cutServices++
+			cutAffected = maxInt(cutAffected, rep.TotalPopulation-int(civic.PoliceCovered))
+		}
+		if hasType["fire"] && CivicFunding(w, "fire") < 50 && int(civic.FireCovered) < rep.TotalPopulation {
+			cutServices++
+			cutAffected = maxInt(cutAffected, rep.TotalPopulation-int(civic.FireCovered))
+		}
+		if cutServices > 0 {
+			contrib := math.Min(12.0, float64(cutServices)*4.0)
+			pressure += contrib
+			grievances = append(grievances, Grievance{
+				Cause:             "Civic service cuts",
+				Contribution:      round1(contrib),
+				AffectedResidents: cutAffected,
+				Detail:            "Severely underfunded schools, police or fire stations leave neighborhoods underserved.",
+			})
+		}
+	}
 
 	// Cap monthly escalation to <= 22/mo so players get readable warning stages (grievances -> protest -> strike -> riot),
 	// AND grant responsive recovery when root causes are fixed + relief funded (prevents unrecoverable riot death spiral!).
 	relief := float64(w.PolicyPrograms["relief"]) / 16.0
+	rep.GrievancePressure = round1(pressure)
+	rep.ReliefOffset = round1(relief)
 	if pressure > 0 {
 		net := pressure - relief
 		if net > 0 {

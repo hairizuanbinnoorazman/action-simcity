@@ -90,7 +90,8 @@ func Step(w *World) *Analysis {
 				severePoll = maxE >= 75
 			}
 			inRiot := w.UnrestStage == "riot"
-			if st.Active && !severePoll && !inRiot && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
+			inStrikeTile := w.UnrestStage == "strike" && w.Last.Labor != nil && w.Last.Labor.ActiveEvent != nil && w.Last.Labor.ActiveEvent.Location == i
+			if st.Active && !severePoll && !inRiot && !inStrikeTile && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
 				growth := minInt(4, minInt(capacity-t.Pop, minInt(support-t.Pop, maxInt(0, int(math.Floor(w.Food/.12))-projected))))
 				t.Pop += growth
 				RecordArrival(movement, i, growth)

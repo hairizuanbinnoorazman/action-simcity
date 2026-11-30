@@ -490,6 +490,23 @@ func SpaceCommand(w *World, a *Analysis, action string, value int) Result {
 		}
 		return failure("Choose an open space contract.")
 
+	case "cancel_contract":
+		for idx := range sp.Contracts {
+			c := &sp.Contracts[idx]
+			if c.ID == value {
+				if c.Status != "accepted" {
+					return failure("Only an accepted contract can be withdrawn.")
+				}
+				if w.Month < c.DeadlineMonth-2 {
+					c.Status = "open"
+				} else {
+					c.Status = "cancelled"
+				}
+				return success(fmt.Sprintf("Withdrew from contract #%d: %s.", c.ID, c.Title))
+			}
+		}
+		return failure("Choose an accepted space contract.")
+
 	case "launch":
 		if !sa.HasLaunchComplex {
 			return failure("Launch complex is inactive or disconnected.")

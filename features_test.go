@@ -626,3 +626,113 @@ func TestSubagentRegressionFixes(t *testing.T) {
 	}
 }
 
+func TestPlaytestRound1RegressionFixes(t *testing.T) {
+	// 1. Multi-tile 3x3 canal brush beside river propagates navigability to all eligible tiles (no pond wall!)
+	w := NewWorld()
+	riverX := -1
+	for x := 70; x < 115; x++ {
+		if w.Tiles[58*Size+x].Terrain == "water" {
+			riverX = x
+			break
+		}
+	}
+	if riverX < 0 {
+		t.Fatal("river not found at y=58")
+	}
+	if r := ApplyTerrain(w, riverX-1, 58, 1, "canal", 0); !r.OK {
+		t.Fatalf("3x3 canal brush failed: %s", r.Reason)
+	}
+	farTile := w.Tiles[58*Size+(riverX-2)]
+	if farTile.Terrain != "water" || farTile.Surface == "pond" {
+		t.Fatalf("3x3 canal brush left decorative pond on far edge: terrain=%s surface=%s", farTile.Terrain, farTile.Surface)
+	}
+
+	// 2. Spatial civic coverage prioritizes nearest homes rather than north-to-south tile order
+	cw := NewWorld()
+	for y := 56; y <= 70; y++ {
+		put(t, cw, 26, y, "road")
+		put(t, cw, 26, y, "cable")
+		put(t, cw, 26, y, "pipe")
+		put(t, cw, 26, y, "sewer")
+	}
+	for x := 21; x <= 25; x++ {
+		put(t, cw, x, 64, "road")
+		put(t, cw, x, 64, "cable")
+		put(t, cw, x, 64, "pipe")
+		put(t, cw, x, 64, "sewer")
+	}
+	put(t, cw, 20, 63, "power")
+	put(t, cw, 21, 63, "power")
+	put(t, cw, 22, 63, "water")
+	put(t, cw, 23, 63, "water")
+	put(t, cw, 24, 63, "farm")
+	put(t, cw, 25, 63, "farm")
+	for x := 20; x <= 25; x++ {
+		put(t, cw, x, 65, "factory")
+	}
+	// Place many far-north homes (y=56..63) and one immediate-neighbor southern home (25, 69) right across from school (27, 69)
+	for y := 56; y <= 62; y++ {
+		put(t, cw, 25, y, "home")
+		cw.Tiles[y*Size+25].Pop = 20
+		put(t, cw, 27, y, "home")
+		cw.Tiles[y*Size+27].Pop = 20
+	}
+	put(t, cw, 25, 69, "home")
+	cw.Tiles[69*Size+25].Pop = 20
+	put(t, cw, 27, 69, "school")
+	put(t, cw, 27, 68, "police")
+	put(t, cw, 27, 67, "fire")
+	Step(cw)
+	nearCov := cw.Last.Civic.Coverage[69*Size+25]
+	if nearCov == nil || nearCov.Students == 0 || nearCov.Police == 0 || nearCov.Fire == 0 {
+		t.Fatalf("nearest home across from civic stations got starved by far northern homes: %+v", nearCov)
+	}
+
+	// 3. Fire station at 50% funding & 75% staffing keeps 1 engine instead of hitting 0/0 cliff
+	ConfigureCivic(cw, "fire", 50)
+	Step(cw)
+	foundFire := false
+	for _, f := range cw.Last.Civic.Facilities {
+		if f.Type == "fire" {
+			foundFire = true
+			if f.Capacity <= 0 || f.VehiclesTotal < 1 {
+				t.Fatalf("fire station hit zero-coverage cliff at 50%% budget: %+v", f)
+			}
+		}
+	}
+	if !foundFire {
+		t.Fatal("fire facility missing")
+	}
+
+	// 4. Trimming a track segment preserves surviving line's Fleet & Fare
+	tw := starter(t)
+	for x := 25; x <= 40; x++ {
+		put(t, tw, x, 66, "rail")
+	}
+	put(t, tw, 25, 65, "stationRail")
+	put(t, tw, 32, 65, "stationRail")
+	put(t, tw, 40, 65, "stationRail")
+	a := Analyze(tw)
+	if len(a.Lines) != 1 {
+		t.Fatalf("expected 1 rail line, got %d", len(a.Lines))
+	}
+	ConfigureLine(tw, a.Lines[0].ID, 6, 3)
+	put(t, tw, 28, 66, "bulldoze") // disconnect first station (25,65); stops (32,65) and (40,65) remain connected!
+	a2 := Analyze(tw)
+	if len(a2.Lines) != 1 || a2.Lines[0].Fleet != 6 || a2.Lines[0].Fare != 3 {
+		t.Fatalf("trimming track reset surviving line fleet/fare: %+v", a2.Lines)
+	}
+
+	// 5. Space contract withdrawal works cleanly
+	sw := starter(t)
+	sw.Money = 100000
+	sp := ensureSpace(sw)
+	sp.Contracts = append(sp.Contracts, SpaceContract{ID: 99, Customer: "Test", Title: "Demo", PayloadUnits: 10, Payout: 2000, Penalty: 300, MinReliability: 0.75, DeadlineMonth: sw.Month + 8, Status: "open"})
+	if r := SpaceCommand(sw, Analyze(sw), "accept_contract", 99); !r.OK {
+		t.Fatal(r.Reason)
+	}
+	if r := SpaceCommand(sw, Analyze(sw), "cancel_contract", 99); !r.OK || sp.Contracts[0].Status != "open" {
+		t.Fatalf("cancel_contract failed: %+v status=%s", r, sp.Contracts[0].Status)
+	}
+}
+

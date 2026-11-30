@@ -6,7 +6,7 @@
       "upkeep": 0.15,
       "kind": "road",
       "color": "#a7acb5",
-      "hint": "Drag to connect. Buildings need local road frontage."
+      "hint": "Drag to connect. Buildings need local road frontage. Includes basic conduits (24 power / 12 water / 12 sewer); upgrade busy corridors in Utilities."
     },
     "avenue": {
       "name": "Bike avenue",
@@ -38,7 +38,7 @@
       "upkeep": 0.3,
       "kind": "track",
       "color": "#e8b56a",
-      "hint": "Lay a continuous route, then place two Rail stations beside it."
+      "hint": "Reserved surface track (cannot cross roads — use Metro under streets). Place two Rail stations beside it."
     },
     "metro": {
       "name": "Metro",
@@ -54,7 +54,7 @@
       "upkeep": 0.3,
       "kind": "track",
       "color": "#71c5ed",
-      "hint": "Reserved light-rail track. Needs two LRT stations."
+      "hint": "Reserved light-rail track (cannot cross roads — use Metro under streets). Needs two LRT stations."
     },
     "tram": {
       "name": "Street tram",
@@ -62,7 +62,7 @@
       "upkeep": 0.25,
       "kind": "track",
       "color": "#ed91b7",
-      "hint": "Embedded railway: lay on local roads or bike avenues. Needs two Tram stops."
+      "hint": "Embedded railway: lay on local roads, bike avenues or bus lanes. Needs two Tram stops."
     },
     "busStop": {
       "name": "Bus / BRT stop",
@@ -126,7 +126,7 @@
       "upkeep": 10,
       "color": "#6dd4df",
       "sector": "utilities",
-      "hint": "Pumps 30 water and treats 30 sewage units/month. Requires road, cable, pipe and sewer connections."
+      "hint": "Pumps 30 water & treats 30 sewage/mo. Local roads carry 12/mo — upgrade adjacent streets with Water & Sewer mains (Utilities) as you grow."
     },
     "cable": {
       "name": "Power main",
@@ -256,7 +256,7 @@
       "cost": 250,
       "upkeep": 1,
       "color": "#90b889",
-      "hint": "Adds 10% housing capacity on its connected road network and softens nearby air/noise pollution."
+      "hint": "Adds 10% housing capacity on its connected road network, softens air/noise pollution, and speeds local soil recovery when supplied."
     },
     "lab": {
       "name": "Research lab",

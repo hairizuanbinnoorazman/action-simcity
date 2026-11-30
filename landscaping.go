@@ -121,6 +121,43 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 	p := TerrainPreview{OK: true, Warnings: []string{}}
 	edits := []plannedTileEdit{}
 	reclaims := 0
+	// For multi-tile canal strokes, propagate navigable water across connected eligible tiles in the brush
+	// so digging a 3x3 or 5x5 canal off the river doesn't leave decorative ponds along the far edge!
+	canalNavigable := map[int]bool{}
+	if tool == "canal" {
+		eligible := map[int]bool{}
+		queue := []int{}
+		for dy := -radius; dy <= radius; dy++ {
+			for dx := -radius; dx <= radius; dx++ {
+				tx, ty := x+dx, y+dy
+				if tx < 0 || ty < 0 || tx >= Size || ty >= Size {
+					continue
+				}
+				idx := ty*Size + tx
+				t := &w.Tiles[idx]
+				if t.Terrain == "water" || TileElevation(*t) > 1 {
+					continue
+				}
+				if blocked, _, _, _ := terrainConflicts(w, idx, -1, "water"); blocked {
+					continue
+				}
+				eligible[idx] = true
+				if adjacentToNavigableWater(w, idx) {
+					canalNavigable[idx] = true
+					queue = append(queue, idx)
+				}
+			}
+		}
+		for q := 0; q < len(queue); q++ {
+			cur := queue[q]
+			for _, nb := range Adjacent(cur) {
+				if eligible[nb] && !canalNavigable[nb] {
+					canalNavigable[nb] = true
+					queue = append(queue, nb)
+				}
+			}
+		}
+	}
 	for dy := -radius; dy <= radius; dy++ {
 		for dx := -radius; dx <= radius; dx++ {
 			tx, ty := x+dx, y+dy
@@ -164,7 +201,7 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 				continue
 			}
 
-			newElev, newTerrain, isPond, canChange, reason, utilConf, netConf := computeTerrainTarget(w, idx, tool, targetElevation)
+			newElev, newTerrain, isPond, canChange, reason, utilConf, netConf := computeTerrainTarget(w, idx, tool, targetElevation, canalNavigable[idx])
 			if utilConf {
 				p.UtilityConflicts++
 			}
@@ -247,7 +284,7 @@ func PreviewTerrain(w *World, x, y, radius int, tool string, targetElevation int
 	return p
 }
 
-func computeTerrainTarget(w *World, idx int, tool string, targetElevation int) (int, string, bool, bool, string, bool, bool) {
+func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, canalConnected bool) (int, string, bool, bool, string, bool, bool) {
 	t := &w.Tiles[idx]
 	cur := TileElevation(*t)
 	newElev := cur
@@ -315,7 +352,7 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int) (
 		if cur > 1 {
 			return cur, t.Terrain, false, false, "Lower high terrain to elevation 0–1 before digging a canal or pond.", false, false
 		}
-		if adjacentToNavigableWater(w, idx) {
+		if canalConnected || adjacentToNavigableWater(w, idx) {
 			newElev = -1
 			newTerrain = "water"
 		} else {

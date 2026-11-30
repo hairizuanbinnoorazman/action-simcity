@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 const Size = 128
@@ -344,7 +345,7 @@ func Build(w *World, x, y int, kind string) Result {
 			return failure("Utility layer already has that level.")
 		}
 		if w.Money < def.Cost {
-			return failure("Insufficient construction funds.")
+			return failure(fmt.Sprintf("Need $%.0f.", def.Cost))
 		}
 		SetUtility(t, def.Field, level)
 		w.Money -= def.Cost
@@ -359,6 +360,11 @@ func Build(w *World, x, y int, kind string) Result {
 		if w.Money < 5 {
 			demolishCost = 0
 			emergency = true
+		}
+		// Snapshot active transit line configs before removing a track/station so surviving line segments keep Fleet & Fare!
+		var prevLines []Line
+		if t.Track != "" || (t.Building != "" && catalog.Tools[string(t.Building)].Mode != "") || (t.PartOf > 0 && catalog.Tools[string(w.Tiles[AnchorIndex(w, idx)].Building)].Mode != "") {
+			prevLines = analyzeInternal(w, false).Lines
 		}
 		if t.Building != "" || t.PartOf > 0 {
 			anchor := AnchorIndex(w, idx)
@@ -392,9 +398,49 @@ func Build(w *World, x, y int, kind string) Result {
 		} else if t.Surface != "" {
 			t.Surface = ""
 		}
+		if len(prevLines) > 0 {
+			newLines := analyzeInternal(w, false).Lines
+			for _, nl := range newLines {
+				if _, has := w.TransitConfig[nl.ID]; has {
+					continue
+				}
+				for _, ol := range prevLines {
+					if ol.ID == nl.ID {
+						continue
+					}
+					cfg, hadCfg := w.TransitConfig[ol.ID]
+					if !hadCfg {
+						continue
+					}
+					sameMode := ol.Mode == nl.Mode || ((ol.Mode == "bus" || ol.Mode == "brt") && (nl.Mode == "bus" || nl.Mode == "brt"))
+					if !sameMode {
+						continue
+					}
+					shared := false
+					for _, ns := range nl.Stations {
+						for _, os := range ol.Stations {
+							if ns == os {
+								shared = true
+								break
+							}
+						}
+						if shared {
+							break
+						}
+					}
+					if shared {
+						w.TransitConfig[nl.ID] = cfg
+						break
+					}
+				}
+			}
+		}
 		w.Money -= demolishCost
 		if emergency {
-			return success("Emergency demolition ($0 while in debt). Underground utility layers are retained.")
+			if w.Money < 0 {
+				return success("Emergency demolition ($0 while in debt). Underground utility layers are retained.")
+			}
+			return success("Emergency demolition ($0 with funds below $5). Underground utility layers are retained.")
 		}
 		return success("Removed. Underground utility layers are retained.")
 	}
@@ -484,10 +530,16 @@ func Build(w *World, x, y int, kind string) Result {
 		if kind != "highway" {
 			BundleRoad(t)
 		}
+		if t.Terrain == "water" {
+			return success(def.Name + " bridge built.")
+		}
 	case "track":
 		t.Track = Key(kind)
 		if kind != "metro" {
 			t.Surface = ""
+		}
+		if t.Terrain == "water" && kind != "metro" {
+			return success(def.Name + " bridge built.")
 		}
 	default:
 		fw, fh := ToolFootprint(kind)
@@ -502,6 +554,36 @@ func Build(w *World, x, y int, kind string) Result {
 				w.Tiles[ci].PartOf = idx + 1
 				w.Tiles[ci].Surface = ""
 			}
+		}
+		hasLocal, hasHwy, hasTrack := false, false, false
+		for _, nb := range BuildingAdjacent(w, idx) {
+			if Front(w.Tiles[nb].Road) {
+				hasLocal = true
+			} else if w.Tiles[nb].Road == "highway" {
+				hasHwy = true
+			}
+			if def.Mode != "" && w.Tiles[nb].Track == Key(def.Mode) {
+				hasTrack = true
+			}
+		}
+		if def.Mode != "" && w.Tiles[idx].Track == Key(def.Mode) {
+			hasTrack = true
+		}
+		if !hasLocal && hasHwy {
+			return success(def.Name + " built — note: Expressways do not allow building frontage; add a Local road.")
+		}
+		if def.Mode == "rail" || def.Mode == "metro" || def.Mode == "lrt" || def.Mode == "tram" {
+			if !hasLocal && !hasTrack {
+				return success(def.Name + " built — connect adjacent " + def.Mode + " track and a local road to activate.")
+			} else if !hasTrack {
+				return success(def.Name + " built — lay adjacent " + def.Mode + " track to connect.")
+			} else if !hasLocal {
+				return success(def.Name + " built — connect an adjacent local road to activate.")
+			}
+		} else if kind == "busStop" && !hasLocal {
+			return success(def.Name + " built — connect a local road and a Bus depot to activate.")
+		} else if kind == "ferryTerminal" && !hasLocal {
+			return success(def.Name + " built — connect an adjacent local road to activate.")
 		}
 	}
 	return success(def.Name + " built.")
@@ -651,16 +733,58 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		}
 		st.UtilityService = a.Utilities.Services[i]
 		st.Active = st.Road && st.Power && st.Water && st.Sewer
-		switch {
-		case !st.Road:
-			st.Reason = "No local road access"
-		case !st.Power:
-			st.Reason = "Cable disconnected or power delivery below demand"
-		case !st.Water:
-			st.Reason = "Pipe disconnected or water delivery below demand"
-		case !st.Sewer:
-			st.Reason = "Sewer disconnected or treatment capacity insufficient"
-		default:
+		if !st.Road {
+			adjHighway := false
+			for _, nb := range BuildingAdjacent(w, i) {
+				if w.Tiles[nb].Road == "highway" {
+					adjHighway = true
+					break
+				}
+			}
+			if adjHighway {
+				st.Reason = "No local road access (Expressways do not allow building frontage)"
+			} else {
+				st.Reason = "No local road access"
+			}
+		} else if !st.Power || !st.Water || !st.Sewer {
+			// Check whether an adjacent/underlying level-1 local road conduit is saturated!
+			satField := func(field string) bool {
+				cap1 := ConduitCapacity(field, 1)
+				for _, nb := range append(FootprintCells(w, i), BuildingAdjacent(w, i)...) {
+					if UtilityLevel(w.Tiles[nb], field) == 1 && a.Utilities.NetworkUsage[field][nb] >= cap1-1e-6 {
+						return true
+					}
+				}
+				return false
+			}
+			missing := []string{}
+			if !st.Power {
+				if satField("cable") {
+					missing = append(missing, "Local power cable saturated (24/24) — upgrade with Utilities → Power main")
+				} else {
+					missing = append(missing, "Cable disconnected or power delivery below demand")
+				}
+			}
+			if !st.Water {
+				if satField("pipe") {
+					missing = append(missing, "Local water pipe saturated (12/12) — upgrade with Utilities → Water main")
+				} else {
+					missing = append(missing, "Pipe disconnected or water delivery below demand")
+				}
+			}
+			if !st.Sewer {
+				if satField("sewer") {
+					missing = append(missing, "Local sewer saturated (12/12) — upgrade with Utilities → Sewer main")
+				} else {
+					missing = append(missing, "Sewer disconnected or treatment capacity insufficient")
+				}
+			}
+			if len(missing) == 1 {
+				st.Reason = missing[0]
+			} else {
+				st.Reason = strings.Join(missing, "; ")
+			}
+		} else {
 			st.Reason = "Operational"
 		}
 		kind := string(w.Tiles[i].Building)

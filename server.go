@@ -21,13 +21,14 @@ import (
 )
 
 type Runtime struct {
-	Instance string  `json:"instance"`
-	Paused   bool    `json:"paused"`
-	Speed    int     `json:"speed"`
-	Revision uint64  `json:"revision"`
-	Backend  string  `json:"backend"`
-	TickMS   float64 `json:"tickMs"`
-	Error    string  `json:"error,omitempty"`
+	Instance      string  `json:"instance"`
+	Paused        bool    `json:"paused"`
+	Speed         int     `json:"speed"`
+	Revision      uint64  `json:"revision"`
+	Backend       string  `json:"backend"`
+	TickMS        float64 `json:"tickMs"`
+	HasCheckpoint bool    `json:"hasCheckpoint"`
+	Error         string  `json:"error,omitempty"`
 }
 type Snapshot struct {
 	World    *World    `json:"world"`
@@ -150,6 +151,9 @@ func NewEngine(dir string) (*Engine, error) {
 			e.order = disk.Receipts
 		} else if !os.IsNotExist(err) {
 			return nil, err
+		}
+		if _, err := os.Stat(filepath.Join(dir, "checkpoint.json")); err == nil {
+			e.runtime.HasCheckpoint = true
 		}
 	}
 	e.analysis = Analyze(e.world)
@@ -279,7 +283,11 @@ func (e *Engine) execute(cmd Command) commandReply {
 		if built == 0 {
 			result = failure(first)
 		} else if len(cmd.Placements) > 1 {
-			result = success(fmt.Sprintf("Built %d tiles; skipped %d.", built, skipped))
+			if skipped == 0 {
+				result = success(fmt.Sprintf("Built %d tiles.", built))
+			} else {
+				result = success(fmt.Sprintf("Built %d tiles (%d skipped).", built, skipped))
+			}
 		}
 	case "step":
 		started := time.Now()
@@ -366,6 +374,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 		if err != nil {
 			return reply(failure("Server checkpoint could not be written."), 500)
 		}
+		runtime.HasCheckpoint = true
 		result = success("Checkpoint saved on the Go server.")
 	case "load", "recover":
 		if e.dir == "" {
@@ -388,7 +397,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 			next, err = LoadWorld(data)
 		}
 		if err != nil {
-			return reply(failure("No valid server save could be loaded."), 400)
+			return reply(failure("No valid server save could be loaded."), 200)
 		}
 		runtime.Paused = true
 		result = success("Server save loaded. Simulation paused.")
@@ -396,7 +405,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 		var err error
 		next, err = LoadWorld(cmd.Data)
 		if err != nil {
-			return reply(failure("Import rejected: "+err.Error()), 400)
+			return reply(failure("Import rejected: "+err.Error()), 200)
 		}
 		runtime.Paused = true
 		result = success("City imported and validated by the Go server.")
@@ -406,7 +415,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 		result = success("New server city ready. Manual checkpoint is retained.")
 	}
 	if !result.OK {
-		return reply(result, 400)
+		return reply(result, 200)
 	}
 	if err := ValidateWorld(next); err != nil {
 		return reply(failure("Update failed validation; the previous city is unchanged."), 500)

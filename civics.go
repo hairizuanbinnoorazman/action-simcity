@@ -107,6 +107,7 @@ type CivicFacility struct {
 	Capacity      int     `json:"capacity"`
 	Load          int     `json:"load"`
 	Vehicles      int     `json:"vehicles"`
+	VehiclesTotal int     `json:"vehiclesTotal,omitempty"`
 	Reach         *Reach  `json:"-"`
 }
 type CivicReport struct {
@@ -199,6 +200,10 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 			f.Staffing = staffing
 			f.Staffed = staffing * float64(f.StaffRequired)
 			f.Vehicles = int(math.Floor(float64(spec.vehicles) * budget * staffing))
+			if spec.vehicles > 0 && f.Vehicles == 0 && budget*staffing >= 0.25 {
+				f.Vehicles = 1
+			}
+			f.VehiclesTotal = f.Vehicles
 			if f.Type != "fire" || f.Vehicles > 0 {
 				f.Capacity = int(math.Floor(float64(spec.capacity) * budget * staffing))
 			}
@@ -217,31 +222,59 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 			continue
 		}
 		homes = append(homes, i)
-		c := &HomeCoverage{Children: int(math.Ceil(float64(t.Pop) * .2))}
-		report.Coverage[i] = c
-		for _, kind := range civicOrder {
+		report.Coverage[i] = &HomeCoverage{Children: int(math.Ceil(float64(t.Pop) * .2))}
+	}
+	// Allocate each civic service by shortest road distance from stations (instead of north-to-south tile order)
+	// so homes immediately next to a school/police/fire station are never starved by far-away northern homes.
+	type homeOrder struct {
+		idx      int
+		minDist  int
+		cands    []candidate
+	}
+	for _, kind := range civicOrder {
+		ordered := make([]homeOrder, 0, len(homes))
+		for _, i := range homes {
+			cands := []candidate{}
+			minDist := 1 << 30
+			for _, f := range facilities {
+				if f.Type != kind || f.Capacity <= 0 {
+					continue
+				}
+				distance, path := civicRoute(w, f, i)
+				if distance >= 0 {
+					cands = append(cands, candidate{f, distance, path})
+					if distance < minDist {
+						minDist = distance
+					}
+				}
+			}
+			sort.SliceStable(cands, func(a, b int) bool {
+				if cands[a].distance == cands[b].distance {
+					return cands[a].f.I < cands[b].f.I
+				}
+				return cands[a].distance < cands[b].distance
+			})
+			ordered = append(ordered, homeOrder{i, minDist, cands})
+		}
+		sort.SliceStable(ordered, func(a, b int) bool {
+			if ordered[a].minDist == ordered[b].minDist {
+				return ordered[a].idx < ordered[b].idx
+			}
+			return ordered[a].minDist < ordered[b].minDist
+		})
+		for _, ho := range ordered {
+			i := ho.idx
+			t := w.Tiles[i]
+			c := report.Coverage[i]
 			needed := t.Pop
 			if kind == "school" {
 				needed = c.Children
 			}
 			provided := 0
-			candidates := []candidate{}
-			for _, f := range facilities {
-				if f.Type != kind || f.Capacity <= f.Load {
+			for _, v := range ho.cands {
+				if v.f.Capacity <= v.f.Load {
 					continue
 				}
-				distance, path := civicRoute(w, f, i)
-				if distance >= 0 {
-					candidates = append(candidates, candidate{f, distance, path})
-				}
-			}
-			sort.SliceStable(candidates, func(i, j int) bool {
-				if candidates[i].distance == candidates[j].distance {
-					return candidates[i].f.I < candidates[j].f.I
-				}
-				return candidates[i].distance < candidates[j].distance
-			})
-			for _, v := range candidates {
 				amount := minInt(needed, v.f.Capacity-v.f.Load)
 				v.f.Load += amount
 				needed -= amount
