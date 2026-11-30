@@ -467,6 +467,13 @@ function objectives() {
     [world.last.civic?.fireCovered >= analysis.population * 0.75 && analysis.population > 0, 'Prepare fire protection', 'Fire stations need utilities, road reach and staffed engines.']
   ];
 }
+function facilityIssues(kinds) {
+  const issues = [...analysis.status].filter(([i, status]) => kinds.includes(world.tiles[i].building) && !status.active);
+  if (!issues.length) return '';
+  return '<div class="alert"><b>Facilities needing connections · live</b><br>' + issues.map(([i, status]) =>
+    `<button data-incident="${i}">${escHtml(TOOLS[world.tiles[i].building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(status.reason)}`
+  ).join('<br>') + '</div>';
+}
 function fireAlert() {
   const fires = world.tiles.map((t, i) => (t.fire ? i : -1)).filter(i => i >= 0);
   return fires.length ? `<div class="alert"><b>ACTIVE FIRE</b> ${fires.map(i => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}<br>Connect and fund a staffed fire station before the third unresolved update.</div>` : '';
@@ -762,6 +769,7 @@ function renderPanel() {
       text += '<div class="alert">Build Hotels, Expo centres, Concert halls, Large malls or Designer landmarks in the Venues category, connect roads & utilities, then schedule events.</div>';
     }
 
+    text += facilityIssues(['hotel', 'mall', 'expo', 'concert', 'landmark', 'marina', 'cargoPort', 'airport', 'cargoAirport', 'privateJet']);
     const venues = world.tiles.map((t, i) => ({ t, i })).filter(({ t, i }) => (t.building === 'expo' || t.building === 'concert') && analysis.status.get(i)?.active);
     text += '<h3>Event calendar</h3>';
     if (venues.length) {
@@ -803,12 +811,15 @@ function renderPanel() {
     // --- Space Sector ---
     text += `<h3>Space & reusable rockets</h3><p class="description">Build a Space R&D campus, Launch complex, and Recovery & refurb pad (Air, Sea & Space tab). Education accelerates R&D; facilities must adopt unlocked blueprints.</p>`;
     text += metric('Adopted launch stage', `${escHtml(sa.stageName)} (${sp.adoptedStage}/5)`) +
-      metric('Campus / Pad / Recovery', `${sa.hasCampus ? '✓' : '—'} / ${sa.hasLaunchComplex ? '✓' : '—'} / ${sa.hasRecoveryPad ? '✓' : '—'}`) +
+      metric('Campus / Pad / Recovery · live', `${sa.hasCampus ? '✓' : '—'} / ${sa.hasLaunchComplex ? '✓' : '—'} / ${sa.hasRecoveryPad ? '✓' : '—'}`) +
       metric('Ready / refurb rockets', `${sa.readyVehicles} / ${sa.refurbishing}`) +
       metric('Launches (ok / recov)', `${sp.launchesTotal} (${sp.launchesSuccess}/${sp.recoveries})`) +
       metric('Space rev / spend', `$${fmt(sp.totalRevenue || 0)} / $${fmt(sp.totalSpend || 0)}`) +
       metric('Cost/payload · Share', `${sa.costPerPayloadUnit ? '$' + sa.costPerPayloadUnit : '—'} · ${sa.marketShare.toFixed(0)}%`) +
       metric('Wins (You vs Rivals)', `${sp.playerWins || 0} vs ${sp.rivalWins || 0}`);
+    text += facilityIssues(['spaceCampus', 'launchComplex', 'recoveryPad']);
+    if (world.last.space) text += metric('Space R&D spent · last month', '$' + fmt(world.last.space.researchSpent));
+    if (sa.nextStageName && sp.budget > 0 && !sa.hasCampus) text += '<div class="alert">Research is blocked now: connect and supply a Space R&D campus. Progress already earned is retained; last month’s spending describes conditions before the latest changes.</div>';
     if (sa.nextStageName) {
       text += `<div class="meter"><span style="width:${sp.research || 0}%"></span></div><div class="description">Next blueprint: ${escHtml(sa.nextStageName)} (${Math.floor(sp.research || 0)}%)</div>`;
     }

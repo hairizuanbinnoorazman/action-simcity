@@ -736,3 +736,52 @@ func TestPlaytestRound1RegressionFixes(t *testing.T) {
 	}
 }
 
+func TestSpaceResearchStopsWhenCampusLosesPower(t *testing.T) {
+	w := starter(t)
+	w.Money = 100000
+	put(t, w, 30, 62, "spaceCampus")
+	for x := 20; x <= 32; x++ {
+		put(t, w, x, 64, "cable")
+		put(t, w, x, 64, "pipe")
+		put(t, w, x, 64, "sewer")
+	}
+	if !Analyze(w).Space.HasCampus {
+		t.Fatal("test campus must start operational")
+	}
+	ensureSpace(w).Budget = 500
+	Step(w)
+	if w.Last.Space == nil || w.Last.Space.ResearchSpent != 500 || w.Space.Research <= 0 {
+		t.Fatalf("operational campus did not conduct funded research: %+v", w.Last.Space)
+	}
+	progress := w.Space.Research
+	spent := w.Space.TotalSpend
+	put(t, w, 20, 63, "bulldoze") // Remove the only generator after this month's research.
+	a := Analyze(w)
+	if a.Space.HasCampus || a.Status[62*Size+30].Active {
+		t.Fatal("campus remained operational without generation")
+	}
+	// A live outage does not rewrite the already completed month's ledger.
+	if w.Last.Space.ResearchSpent != 500 {
+		t.Fatal("live construction rewrote completed research spending")
+	}
+	Step(w)
+	if w.Last.Space.ResearchSpent != 0 || w.Space.Research != progress || w.Space.TotalSpend != spent {
+		t.Fatalf("unpowered campus advanced research or spent money: report=%+v state=%+v", w.Last.Space, w.Space)
+	}
+	put(t, w, 20, 63, "power")
+	Step(w)
+	if w.Last.Space.ResearchSpent != 500 || w.Space.Research <= progress {
+		t.Fatal("research did not resume after power restoration")
+	}
+	data, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadWorld(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Space.Research != w.Space.Research || loaded.Last.Space.ResearchSpent != w.Last.Space.ResearchSpent {
+		t.Fatal("save/load changed research progress or spending")
+	}
+}
