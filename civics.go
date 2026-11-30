@@ -36,6 +36,8 @@ func JobCount(w *World, kind string) int {
 		return 12
 	case "busStop":
 		return 0
+	case "freightTerminal":
+		return 10
 	case "busDepot":
 		return 10
 	case "hotel":
@@ -227,9 +229,9 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 	// Allocate each civic service by shortest road distance from stations (instead of north-to-south tile order)
 	// so homes immediately next to a school/police/fire station are never starved by far-away northern homes.
 	type homeOrder struct {
-		idx      int
-		minDist  int
-		cands    []candidate
+		idx     int
+		minDist int
+		cands   []candidate
 	}
 	for _, kind := range civicOrder {
 		ordered := make([]homeOrder, 0, len(homes))

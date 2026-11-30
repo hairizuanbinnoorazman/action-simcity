@@ -11,6 +11,7 @@ func Step(w *World) *Analysis {
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
 	commercial, labs := 0, 0
+	goodsByFactory := map[int]float64{}
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
 		if t.Road != "" {
@@ -43,11 +44,12 @@ func Step(w *World) *Analysis {
 		case "farm":
 			foodProduction += 24
 		case "factory":
+			produced := 10.0
 			if w.Tech {
-				goodsProduction += 14
-			} else {
-				goodsProduction += 10
+				produced = 14
 			}
+			goodsByFactory[i] = produced
+			goodsProduction += produced
 		case "shop":
 			commercial++
 		case "lab":
@@ -127,8 +129,19 @@ func Step(w *World) *Analysis {
 		}
 		population = Population(w)
 	}
-	sold := math.Min(w.Goods, float64(commercial)*3)
-	w.Goods -= sold
+	freight := AdvanceFreight(w, a)
+	railSold := 0.0
+	if freight != nil {
+		railSold = freight.RailSales
+	}
+	roadSold := math.Min(w.Goods, math.Max(0, float64(commercial)*3-railSold))
+	w.Goods -= roadSold
+	sold := roadSold + railSold
+	if freight != nil {
+		freight.RoadSales = roadSold
+		DispatchFreight(w, a, goodsByFactory, freight)
+		upkeep += freight.OperatingCost
+	}
 	transport, _ := PlanTransport(w, a, false)
 	firePopulation := map[int]int{}
 	for i := range w.Tiles {
@@ -200,6 +213,7 @@ func Step(w *World) *Analysis {
 	}
 	report := a.Utilities.Report
 	w.Last = Last{
+		Freight:          freight,
 		Migration:        movement,
 		Income:           income,
 		Expense:          upkeep + researchExpense,

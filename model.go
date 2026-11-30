@@ -34,6 +34,7 @@ func (k *Key) UnmarshalJSON(b []byte) error {
 }
 
 type Tile struct {
+	CargoGoods    float64 `json:"cargoGoods,omitempty"`
 	Terrain       string  `json:"terrain"`
 	Road          Key     `json:"road"`
 	Track         Key     `json:"track"`
@@ -72,6 +73,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	Freight          *FreightReport   `json:"freight,omitempty"`
 	Migration        *MigrationReport `json:"populationChange,omitempty"`
 	Income           float64          `json:"income"`
 	Expense          float64          `json:"expense"`
@@ -92,6 +94,7 @@ type Last struct {
 	Space            *SpaceReport     `json:"space,omitempty"`
 }
 type World struct {
+	Freight              *FreightState         `json:"freight,omitempty"`
 	Version              int                   `json:"version"`
 	UtilityVersion       int                   `json:"utilityVersion"`
 	Size                 int                   `json:"size"`
@@ -253,6 +256,14 @@ func NewWorld() *World {
 func (w *World) Clone() *World {
 	c := *w
 	c.Tiles = append([]Tile(nil), w.Tiles...)
+	if w.Freight != nil {
+		f := *w.Freight
+		f.Orders = append([]FreightOrder{}, w.Freight.Orders...)
+		for i := range f.Orders {
+			f.Orders[i].Path = append([]int{}, w.Freight.Orders[i].Path...)
+		}
+		c.Freight = &f
+	}
 	c.CivicBudget = copyMap(w.CivicBudget)
 	c.TransitConfig = copyMap(w.TransitConfig)
 	c.Neighbors = copyMap(w.Neighbors)
@@ -378,6 +389,9 @@ func Build(w *World, x, y int, kind string) Result {
 						w.Money += math.Round(ev.BookingCost * 0.5)
 					}
 				}
+			}
+			if at.Building == "freightTerminal" {
+				removeFreightTerminal(w, anchor)
 			}
 			w.Population = maxInt(0, w.Population-at.Pop)
 			at.Building = ""
@@ -608,6 +622,7 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
+	Freight    *FreightAnalysis   `json:"freight,omitempty"`
 	Workforce  int                `json:"workforce"`
 	Groups     []RoadGroup        `json:"groups"`
 	Status     map[int]*Status    `json:"status"`
@@ -788,6 +803,18 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 			st.Reason = "Operational"
 		}
 		kind := string(w.Tiles[i].Building)
+		if kind == "freightTerminal" {
+			for _, nb := range Adjacent(i) {
+				if w.Tiles[nb].Track == "rail" {
+					st.Track = true
+					break
+				}
+			}
+			if !st.Track {
+				st.Active = false
+				st.Reason = "No adjacent heavy railway for freight"
+			}
+		}
 		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" {
 			wComp, wExt := adjacentWaterComponent(w, waterLabels, waterExt, i)
 			st.WaterAdj = wComp >= 0
@@ -975,6 +1002,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
 	a.Tourism = AnalyzeTourism(w, a)
 	a.Space = AnalyzeSpace(w, a)
+	a.Freight = AnalyzeFreight(w, a)
 	if fullSnapshot {
 		a.Labor = AnalyzeLabor(w, a)
 	}

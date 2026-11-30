@@ -74,6 +74,8 @@ func UtilityDemand(t Tile) (float64, float64) {
 		return .1, .3
 	case "water", "well", "sewage":
 		return 2, 0
+	case "freightTerminal":
+		return 2, .5
 	case "stationRail":
 		return 3, .2
 	case "stationMetro":

@@ -1,0 +1,344 @@
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+const freightStorage = 48.0
+const freightThroughput = 12.0
+const freightSpeed = 24
+
+type FreightOrder struct {
+	ID        int     `json:"id"`
+	From      int     `json:"from"`
+	To        int     `json:"to"`
+	Amount    float64 `json:"amount"`
+	Path      []int   `json:"path"`
+	Remaining int     `json:"remaining"`
+	Blocked   bool    `json:"blocked"`
+}
+type FreightState struct {
+	NextID int            `json:"nextId"`
+	Orders []FreightOrder `json:"orders"`
+}
+type FreightReport struct {
+	catchments    map[int]int
+	handled       map[int]float64
+	Loaded        float64 `json:"loaded"`
+	Unloaded      float64 `json:"unloaded"`
+	RailSales     float64 `json:"railSales"`
+	RoadSales     float64 `json:"roadSales"`
+	Stored        float64 `json:"stored"`
+	InTransit     float64 `json:"inTransit"`
+	Blocked       int     `json:"blocked"`
+	OperatingCost float64 `json:"operatingCost"`
+}
+
+type FreightTerminalAnalysis struct {
+	Tile      int    `json:"tile"`
+	Factories int    `json:"factories"`
+	Shops     int    `json:"shops"`
+	Peers     int    `json:"peers"`
+	Reason    string `json:"reason"`
+}
+type FreightAnalysis struct {
+	Terminals  []FreightTerminalAnalysis `json:"terminals"`
+	catchments map[int]int
+}
+
+func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
+	out := &FreightAnalysis{}
+	for i, t := range w.Tiles {
+		if t.Building == "freightTerminal" {
+			out.Terminals = append(out.Terminals, FreightTerminalAnalysis{Tile: i, Reason: a.Status[i].Reason})
+		}
+	}
+	if len(out.Terminals) == 0 {
+		return nil
+	}
+	out.catchments = freightCatchments(w, a)
+	labels, _ := Components(w, func(t *Tile) bool { return t.Track == "rail" })
+	components := map[int]int{}
+	members := map[int]int{}
+	for _, t := range out.Terminals {
+		if a.Status[t.Tile].Active {
+			for _, nb := range Adjacent(t.Tile) {
+				if w.Tiles[nb].Track == "rail" {
+					components[t.Tile] = labels[nb]
+					members[labels[nb]]++
+					break
+				}
+			}
+		}
+	}
+	factories, shops := map[int]int{}, map[int]int{}
+	for building, owner := range out.catchments {
+		if w.Tiles[building].Building == "factory" {
+			factories[owner]++
+		} else {
+			shops[owner]++
+		}
+	}
+	for j := range out.Terminals {
+		t := &out.Terminals[j]
+		t.Factories, t.Shops = factories[t.Tile], shops[t.Tile]
+		if component, ok := components[t.Tile]; ok {
+			t.Peers = members[component] - 1
+		}
+		if a.Status[t.Tile].Active {
+			if t.Peers == 0 {
+				t.Reason = "Connect another supplied freight terminal with continuous heavy railway."
+			} else if t.Factories == 0 && t.Shops == 0 {
+				t.Reason = "No supplied factories or shops in this terminal's road catchment."
+			}
+		}
+	}
+	return out
+}
+
+// Assign factories and shops to their nearest supplied terminal over actual roads.
+// Sorted terminal seeds make equal-distance choices deterministic.
+func freightCatchments(w *World, a *Analysis) map[int]int {
+	owner, distance := make([]int, Count), make([]int, Count)
+	for i := range owner {
+		owner[i] = -1
+	}
+	queue := []int{}
+	for i := range w.Tiles {
+		st := a.Status[i]
+		if w.Tiles[i].Building != "freightTerminal" || st == nil || !st.Active {
+			continue
+		}
+		for _, road := range Adjacent(i) {
+			if Front(w.Tiles[road].Road) && owner[road] < 0 {
+				owner[road] = i
+				queue = append(queue, road)
+			}
+		}
+	}
+	for q := 0; q < len(queue); q++ {
+		cur := queue[q]
+		for _, nb := range Adjacent(cur) {
+			if owner[nb] < 0 && IsRoad(w.Tiles[nb].Road) {
+				owner[nb] = owner[cur]
+				distance[nb] = distance[cur] + 1
+				queue = append(queue, nb)
+			}
+		}
+	}
+	out := map[int]int{}
+	for i := range w.Tiles {
+		st := a.Status[i]
+		if st == nil || !st.Active || (w.Tiles[i].Building != "shop" && w.Tiles[i].Building != "factory") {
+			continue
+		}
+		best, dist := -1, Count+1
+		for _, road := range BuildingAdjacent(w, i) {
+			if Front(w.Tiles[road].Road) && owner[road] >= 0 && distance[road] < dist {
+				best, dist = owner[road], distance[road]
+			}
+		}
+		if best >= 0 {
+			out[i] = best
+		}
+	}
+	return out
+}
+
+// AdvanceFreight unloads existing cargo before local shops buy from terminal stores.
+// Citywide available stock excludes both terminal stores and cargo on trains.
+func AdvanceFreight(w *World, a *Analysis) *FreightReport {
+	hasTerminal := false
+	for _, t := range w.Tiles {
+		if t.Building == "freightTerminal" {
+			hasTerminal = true
+			break
+		}
+	}
+	if !hasTerminal && w.Freight == nil {
+		return nil
+	}
+	if w.Freight == nil {
+		w.Freight = &FreightState{NextID: 1, Orders: []FreightOrder{}}
+	}
+	r := &FreightReport{catchments: map[int]int{}, handled: map[int]float64{}}
+	if a.Freight != nil {
+		r.catchments = a.Freight.catchments
+	}
+	unloaded := r.handled
+	pending := make([]FreightOrder, 0, len(w.Freight.Orders))
+	for _, order := range w.Freight.Orders {
+		st := a.Status[order.To]
+		order.Blocked = st == nil || !st.Active
+		for _, cell := range order.Path {
+			if w.Tiles[cell].Track != "rail" {
+				order.Blocked = true
+				break
+			}
+		}
+		if !order.Blocked {
+			order.Remaining = maxInt(0, order.Remaining-freightSpeed)
+		}
+		if !order.Blocked && order.Remaining == 0 {
+			amount := math.Min(order.Amount, math.Min(freightThroughput-unloaded[order.To], freightStorage-w.Tiles[order.To].CargoGoods))
+			if amount > 0 {
+				w.Tiles[order.To].CargoGoods += amount
+				order.Amount -= amount
+				unloaded[order.To] += amount
+				r.Unloaded += amount
+			}
+		}
+		if order.Amount > 1e-7 {
+			pending = append(pending, order)
+		}
+	}
+	w.Freight.Orders = pending
+	demand := map[int]float64{}
+	for i, st := range a.Status {
+		if st.Active && w.Tiles[i].Building == "shop" {
+			if terminal, ok := r.catchments[i]; ok {
+				demand[terminal] += 3
+			}
+		}
+	}
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		st := a.Status[i]
+		if t.Building != "freightTerminal" || st == nil || !st.Active {
+			continue
+		}
+		amount := math.Min(t.CargoGoods, math.Min(freightThroughput, demand[i]))
+		t.CargoGoods -= amount
+		demand[i] -= amount
+		r.RailSales += amount
+	}
+	return r
+}
+
+// DispatchFreight reserves only this month's output from factories on the source
+// road component. Passenger lines never qualify as a cargo connection.
+func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *FreightReport) {
+	if r == nil {
+		return
+	}
+	terminals := []int{}
+	production := map[int]float64{}
+	for factory, amount := range produced {
+		if terminal, ok := r.catchments[factory]; ok {
+			production[terminal] += amount
+		}
+	}
+	demand := map[int]float64{}
+	reserved := map[int]float64{}
+	for _, order := range w.Freight.Orders {
+		reserved[order.To] += order.Amount
+	}
+	for i := range w.Tiles {
+		st := a.Status[i]
+		if st == nil || !st.Active {
+			continue
+		}
+		if w.Tiles[i].Building == "shop" {
+			if terminal, ok := r.catchments[i]; ok {
+				demand[terminal] += 3
+			}
+		}
+		if w.Tiles[i].Building == "freightTerminal" {
+			terminals = append(terminals, i)
+		}
+	}
+	loaded := copyMap(r.handled)
+	for _, to := range terminals {
+		target := &w.Tiles[to]
+		need := math.Min(freightStorage, 2*math.Max(0, demand[to]-production[to])) - target.CargoGoods - reserved[to]
+		for _, from := range terminals {
+			if from == to || need <= 1e-7 {
+				continue
+			}
+			supply := math.Max(0, production[from]-demand[from])
+			amount := math.Min(need, math.Min(supply, math.Min(freightThroughput-loaded[from], freightThroughput-loaded[to])))
+			amount = math.Min(amount, math.Max(0, w.Goods-10))
+			if amount <= 1e-7 {
+				continue
+			}
+			path := trackPath(w, from, to, "rail")
+			if len(path) < 2 {
+				continue
+			}
+			w.Goods -= amount
+			production[from] -= amount
+			loaded[from] += amount
+			loaded[to] += amount
+			need -= amount
+			w.Freight.Orders = append(w.Freight.Orders, FreightOrder{ID: w.Freight.NextID, From: from, To: to, Amount: amount, Path: path, Remaining: len(path) - 1})
+			w.Freight.NextID++
+			r.Loaded += amount
+			r.OperatingCost += 6 + float64(len(path))*.05
+		}
+	}
+	for _, order := range w.Freight.Orders {
+		r.InTransit += order.Amount
+		if order.Blocked {
+			r.Blocked++
+		}
+	}
+	for _, t := range w.Tiles {
+		r.Stored += t.CargoGoods
+	}
+}
+
+// Demolition salvages local stock and incoming reservations before a replacement
+// terminal can inherit them. Cargo that has already left this source keeps moving.
+func removeFreightTerminal(w *World, at int) {
+	w.Goods += w.Tiles[at].CargoGoods
+	w.Tiles[at].CargoGoods = 0
+	if w.Freight == nil {
+		return
+	}
+	pending := make([]FreightOrder, 0, len(w.Freight.Orders))
+	for _, o := range w.Freight.Orders {
+		if o.To == at {
+			w.Goods += o.Amount
+		} else {
+			pending = append(pending, o)
+		}
+	}
+	w.Freight.Orders = pending
+}
+
+func validateFreight(w *World) error {
+	if w.Freight == nil {
+		return nil
+	}
+	f := w.Freight
+	if f.NextID < 1 || len(f.Orders) > Count*4 {
+		return fmt.Errorf("invalid freight state")
+	}
+	seen := map[int]bool{}
+	reserved := map[int]float64{}
+	for _, o := range f.Orders {
+		if o.ID < 1 || o.ID >= f.NextID || seen[o.ID] || !validTile(o.From) || !validTile(o.To) || o.From == o.To || w.Tiles[o.To].Building != "freightTerminal" || !finite(o.Amount) || o.Amount <= 0 || o.Amount > freightThroughput || len(o.Path) < 2 || len(o.Path) > Count || o.Remaining < 0 || o.Remaining > len(o.Path) {
+			return fmt.Errorf("invalid freight order")
+		}
+		seen[o.ID] = true
+		for j, cell := range o.Path {
+			if !validTile(cell) {
+				return fmt.Errorf("invalid freight path")
+			}
+			if j > 0 && absInt(cell%Size-o.Path[j-1]%Size)+absInt(cell/Size-o.Path[j-1]/Size) != 1 {
+				return fmt.Errorf("discontinuous freight path")
+			}
+		}
+		if absInt(o.From%Size-o.Path[0]%Size)+absInt(o.From/Size-o.Path[0]/Size) != 1 || absInt(o.To%Size-o.Path[len(o.Path)-1]%Size)+absInt(o.To/Size-o.Path[len(o.Path)-1]/Size) != 1 {
+			return fmt.Errorf("invalid freight endpoints")
+		}
+		reserved[o.To] += o.Amount
+	}
+	for to, amount := range reserved {
+		if amount+w.Tiles[to].CargoGoods > freightStorage+1e-7 {
+			return fmt.Errorf("overbooked freight storage")
+		}
+	}
+	return nil
+}

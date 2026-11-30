@@ -38,7 +38,7 @@
       "upkeep": 0.3,
       "kind": "track",
       "color": "#e8b56a",
-      "hint": "Reserved surface track (cannot cross roads — use Metro under streets). Place two Rail stations beside it."
+      "hint": "Reserved surface track (cannot cross roads — use Metro under streets). Place Rail stations for passengers or Freight terminals near factories and shops for cargo."
     },
     "metro": {
       "name": "Metro",
@@ -494,6 +494,14 @@
       "cost": 0,
       "color": "#ffffff",
       "hint": "Select a tile for connections, services, elevation, pollution and residents."
+    },
+    "freightTerminal": {
+      "name": "Freight terminal",
+      "cost": 1800,
+      "upkeep": 10,
+      "color": "#d4a273",
+      "sector": "transport",
+      "hint": "Place beside heavy railway and a supplied local road. Connect a factory terminal to a shop terminal: 48 goods storage, 12 goods/month handling, trains move 24 track tiles/month. Demolition salvages goods."
     }
   },
   "groups": {
@@ -513,7 +521,8 @@
       "stationLrt",
       "stationTram",
       "busStop",
-      "busDepot"
+      "busDepot",
+      "freightTerminal"
     ],
     "Districts": [
       "home",

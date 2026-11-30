@@ -201,6 +201,9 @@ func ValidateWorld(w *World) error {
 		if !finite(t.Energy) || t.Energy < 0 || t.Energy > 24 || t.Energy != 0 && t.Building != "battery" {
 			return bad("battery")
 		}
+		if !finite(t.CargoGoods) || t.CargoGoods < 0 || t.CargoGoods > freightStorage || t.CargoGoods != 0 && t.Building != "freightTerminal" {
+			return bad("freight storage")
+		}
 		if !finite(t.StoredWater) || t.StoredWater < 0 || t.StoredWater > 24 || t.StoredWater != 0 && t.Building != "tank" {
 			return bad("water storage")
 		}
@@ -213,6 +216,9 @@ func ValidateWorld(w *World) error {
 		if w.UtilityVersion == 0 && Front(t.Road) {
 			BundleRoad(t)
 		}
+	}
+	if err := validateFreight(w); err != nil {
+		return err
 	}
 	for i := range w.Tiles {
 		if w.Tiles[i].PartOf != expectedParts[i] {
@@ -525,6 +531,11 @@ func validateReports(w *World) error {
 	}
 	if r := l.Aviation; r != nil {
 		if !nonnegative(float64(r.PassengerAirports), float64(r.CargoAirfields), float64(r.PrivateJetPads), float64(r.RunwaySlots), float64(r.FlightsHandled), r.AirCargoExported, r.AviationRevenue) {
+			return bad
+		}
+	}
+	if r := l.Freight; r != nil {
+		if !nonnegative(r.Loaded, r.Unloaded, r.RailSales, r.RoadSales, r.Stored, r.InTransit, float64(r.Blocked), r.OperatingCost) {
 			return bad
 		}
 	}

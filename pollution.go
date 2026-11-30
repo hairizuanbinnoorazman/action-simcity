@@ -143,6 +143,8 @@ func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
 		return pollutionEmitter{air: 32 * cleanFactor, soil: 6.0 * cleanFactor, noise: 56, carbon: 44 * cleanFactor, radius: 10, sourceID: srcSpace}
 	case "recoveryPad":
 		return pollutionEmitter{air: 12 * cleanFactor, noise: 32, carbon: 14 * cleanFactor, radius: 7, sourceID: srcSpace}
+	case "freightTerminal":
+		return pollutionEmitter{noise: 18, carbon: 3 * cleanFactor, radius: 4, sourceID: srcTransport}
 	case "busDepot":
 		return pollutionEmitter{air: 8 * cleanFactor, noise: 14, carbon: 8 * cleanFactor, radius: 4, sourceID: srcTransport}
 	}
