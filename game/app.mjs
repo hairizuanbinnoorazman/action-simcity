@@ -432,7 +432,7 @@ function renderStats() {
   $('stats').innerHTML = [
     ['TREASURY', fmtMoney(world.money), world.money < 0 ? 'negative' : 'accent', 'Available city funds'],
     ['RESIDENTS', fmt(analysis.population), '', 'Total living residents'],
-    ['JOBS', fmt(analysis.jobs), '', 'Current operational job positions (live)'],
+    ['JOBS · LIVE', fmt(analysis.jobs), '', 'Current operational job positions; employment in City care describes last month'],
     ['FOOD', fmt(world.food), '', 'Stored city food units'],
     ['GOODS', fmt(world.goods), '', 'Stored manufactured goods']
   ].map(([l, v, c, tip]) => `<div class="stat" title="${escHtml(tip)}"><small>${l}</small><b class="${c}">${v}</b></div>`).join('');
@@ -451,11 +451,13 @@ function barRow(label, value, detail, warnAt = 30, dangerAt = 60) {
 }
 function objectives() {
   const active = t => world.tiles.some((c, i) => c.building === t && analysis.status.get(i)?.active);
+  const activeOutput = field => [...analysis.status.values()].some(s => s.active && s[field] > 0);
+  const essentialServices = ['powerOutput', 'waterOutput', 'sewageOutput'].every(activeOutput);
   const startLabel = analysis.roadLabels?.[64 * SIZE + 20];
   const startRoadCount = startLabel >= 0 && analysis.groups?.[startLabel] ? analysis.groups[startLabel].cells.length : 0;
   return [
     [startRoadCount > 21, 'Extend the starting road', 'Drag from the road at (20, 64).'],
-    [active('power') && active('water'), 'Connect essential services', 'Power, water & sewage connected (upgrade busy roads with Utilities mains).'],
+    [essentialServices, 'Connect essential services', 'Power, water & sewage connected (upgrade busy roads with Utilities mains).'],
     [active('farm') && active('factory'), 'Grow food and create jobs', 'Add a farm and an industry building.'],
     [analysis.population >= 24, 'Welcome 24 residents', 'Zone homes, then advance a few months.'],
     [world.last.income >= world.last.expense && world.month > 0, 'Balance the city budget', 'Residents and commerce provide income.'],
@@ -775,7 +777,7 @@ function renderPanel() {
       text += tr.completedEvents.map(ev => `<div class="ledger"><b>${escHtml(ev.title)}</b> · ${escHtml(ev.status)}<br>${ev.attendees || 0} attendees · $${fmt(ev.revenue || 0)} rev (booked $${fmt(ev.bookingCost || 0)})</div>`).join('');
     }
 
-    text += '<h3>Maritime & aviation</h3>';
+    text += '<h3>Maritime & aviation · last month</h3><p class="description">Facility counts and operations update after advancing a month.</p>';
     text += metric('Ferry lines / Marinas / Cargo ports', `${mar?.ferryLines || 0} / ${mar?.marinas || ta.marinas} / ${mar?.cargoPorts || 0}`);
     if (mar?.cargoExported || mar?.bottleneckedPorts) {
       text += metric('Port cargo exported / revenue', `${mar.cargoExported.toFixed(1)} goods · $${fmt(mar.cargoRevenue)}`);
