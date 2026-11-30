@@ -136,7 +136,7 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 		}
 		for _, j := range Adjacent(cur.node) {
 			r := w.Tiles[j].Road
-			if !IsRoad(r) {
+			if !RoadConnection(w.Tiles[cur.node], w.Tiles[j]) {
 				continue
 			}
 			step := 1.0 + roadCrossingWait(w.Tiles[j])
@@ -487,6 +487,9 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 			if k == "highway" {
 				return .3
 			}
+			if k == "ramp" {
+				return .65
+			}
 			if k == "busLane" {
 				return 1.2 // general car traffic is slowed by dedicated bus lanes
 			}
@@ -509,7 +512,7 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 		next := []routeEdge{}
 		if i < Count {
 			for _, j := range Adjacent(i) {
-				if IsRoad(w.Tiles[j].Road) && (mode == "car" || w.Tiles[j].Road != "highway") {
+				if RoadConnection(w.Tiles[i], w.Tiles[j]) && (mode == "car" || Front(w.Tiles[j].Road)) {
 					next = append(next, routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road) + roadCrossingWait(w.Tiles[i]) + roadCrossingWait(w.Tiles[j])) / 2})
 				}
 			}

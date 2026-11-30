@@ -130,7 +130,7 @@ func freightCatchments(w *World, a *Analysis) map[int]int {
 	for q := 0; q < len(queue); q++ {
 		cur := queue[q]
 		for _, nb := range Adjacent(cur) {
-			if owner[nb] < 0 && IsRoad(w.Tiles[nb].Road) {
+			if owner[nb] < 0 && RoadConnection(w.Tiles[cur], w.Tiles[nb]) {
 				owner[nb] = owner[cur]
 				distance[nb] = distance[cur] + 1
 				queue = append(queue, nb)

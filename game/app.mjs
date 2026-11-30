@@ -157,7 +157,7 @@ async function syncState() {
 }
 
 const icons = {
-  road: '═', avenue: '♧', busLane: 'B', highway: '≋',
+  road: '═', avenue: '♧', busLane: 'B', highway: '≋', ramp: '↔',
   rail: '╫', metro: 'M', lrt: 'L', tram: 'T',
   busStop: 'B', busDepot: 'D', freightTerminal: '▧',
   home: '⌂', shop: '▤', factory: '▥', farm: '≡',
@@ -288,9 +288,10 @@ function previewPlacement(x, y, kind) {
     if (!t) return null;
     if (t.building || t.partOf) return { ok: false, reason: 'Clear building first', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.road === kind) return { ok: false, noOp: true, reason: 'Already built', blockedCells: [], fw: 1, fh: 1 };
-    if (['rail', 'lrt'].includes(t.track) && (kind === 'highway' || t.terrain === 'water')) return { ok: false, reason: 'Surface crossing needs a local road on dry land', blockedCells: [[x, y]], fw: 1, fh: 1 };
-    if (t.track === 'tram' && kind === 'highway') return { ok: false, reason: 'Expressways cannot hold tram tracks', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (['rail', 'lrt'].includes(t.track) && (['highway', 'ramp'].includes(kind) || t.terrain === 'water')) return { ok: false, reason: 'Surface crossing needs a local road on dry land', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (t.track === 'tram' && ['highway', 'ramp'].includes(kind)) return { ok: false, reason: 'Expressways cannot hold tram tracks', blockedCells: [[x, y]], fw: 1, fh: 1 };
     if (t.terrain !== 'water' && maxSlopeClient(x, y) > 1) return { ok: false, reason: 'Slope too steep (>1 level)', blockedCells: [[x, y]], fw: 1, fh: 1 };
+    if (kind === 'ramp' && isLocalFront(t.road)) tip = 'Ramp replaces local frontage; underground utilities are retained';
     if (['rail', 'lrt'].includes(t.track) && !t.road) tip = 'Level crossing: +$50 works, +$0.40/month; road/rail waits apply';
     if (t.terrain === 'water') tip = 'Builds bridge over waterway';
     return { ok: true, reason: '', tip, blockedCells: [], fw: 1, fh: 1 };
@@ -341,7 +342,7 @@ function previewPlacement(x, y, kind) {
         const nb = at(world, nx, ny);
         if (!nb) continue;
         if (isLocalFront(nb.road)) hasLocalRoad = true;
-        else if (nb.road === 'highway') hasHighway = true;
+        else if (['highway', 'ramp'].includes(nb.road)) hasHighway = true;
         if (nb.terrain === 'water') hasWater = true;
         if ((def.mode && nb.track === def.mode) || (kind === 'freightTerminal' && nb.track === 'rail')) hasTrack = true;
       }
@@ -499,6 +500,14 @@ function freightPanel() {
   }
   return text + facilityIssues(['freightTerminal']);
 }
+function expresswayPanel() {
+  const h = analysis.highways;
+  if (!h) return '';
+  let text = '<h3>Expressway access · live</h3><p class="description">Vehicles enter expressways through Expressway ramps (Streets). A street touching a highway has no entrance. Replace one entrance tile with a ramp, connecting the street and highway. Ramps have no building frontage, walking/cycling or automatic utility conduits. Red bars on the map mark street/highway boundaries with no entrance.</p>';
+  for (const ramp of h.ramps) text += `<div class="ledger"><button data-incident="${ramp.tile}">Ramp (${ramp.tile % SIZE}, ${Math.floor(ramp.tile / SIZE)})</button> ${ramp.connected ? '✓' : '!'} ${escHtml(ramp.reason)}</div>`;
+  if (h.blockedTouches.length) text += `<div class="alert">${h.blockedTouches.length} street/highway adjacency point(s) have no direct entrance. This is fine for parallel corridors; use a ramp wherever access is intended.<br>${h.blockedTouches.slice(0,6).map(t => `<button data-incident="${t.highway}">Inspect (${t.highway % SIZE}, ${Math.floor(t.highway / SIZE)})</button>`).join(' ')}</div>`;
+  return text;
+}
 function fireAlert() {
   const fires = world.tiles.map((t, i) => (t.fire ? i : -1)).filter(i => i >= 0);
   return fires.length ? `<div class="alert"><b>ACTIVE FIRE</b> ${fires.map(i => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}<br>Connect and fund a staffed fire station before the third unresolved update.</div>` : '';
@@ -594,6 +603,7 @@ function renderPanel() {
         return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(l.mode.toUpperCase())} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month · ${l.capacity * 2} current monthly ride budget<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(l.id)} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(l.id)} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div></div>`;
       }).join('');
     }
+    text += expresswayPanel();
     text += freightPanel();
     if (bad.length) {
       const shown = showAllAttention ? bad : bad.slice(0, 3);
@@ -908,7 +918,7 @@ function renderPanel() {
     preview();
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1058,6 +1068,7 @@ function renderInspector() {
     (rawTile.surface ? `<br>Surface: ${rawTile.surface === 'pond' ? 'Decorative pond (not a reservoir)' : escHtml(rawTile.surface)}` : '') +
     (rawTile.track ? '<br>Track: ' + escHtml(TOOLS[rawTile.track].name) : '') +
     (rawTile.road ? '<br>Street: ' + escHtml(TOOLS[rawTile.road].name) : '') +
+    (rawTile.road === 'ramp' ? '<br>' + escHtml(analysis.highways?.ramps.find(r => r.tile === selected)?.reason || 'Ramp: connect a local street and an expressway') : rawTile.road === 'highway' ? '<br>Expressway: local streets connect only through ramp tiles; no building frontage.' : '') +
     statusLine + outputLine + isolatedHomeNote +
     (t.building === 'freightTerminal' ? `<br>Freight store: ${fmt(t.cargoGoods || 0)} / 48 goods · 12 goods/month handling` : '') +
     `<br>${layers}` +
@@ -1385,6 +1396,17 @@ function drawMultiCellDetail(kind, px, py, wPx, hPx) {
   }
 }
 
+function roadLinked(x, y, dx, dy) {
+  if (Math.abs(dx)+Math.abs(dy) !== 1) return false;
+  const neighbor = at(world, x+dx, y+dy);
+  if (!neighbor?.road) return false;
+  if (!analysis.highways) return true;
+  const bit = dy === -1 ? 0 : dx === 1 ? 1 : dy === 1 ? 2 : 3;
+  return Boolean((analysis.highways.links[y*SIZE+x] || 0) & (1 << bit));
+}
+function roadPathOpen(path) {
+  return path.every((i, n) => world.tiles[i].road && (!n || roadLinked(path[n-1] % SIZE, Math.floor(path[n-1] / SIZE), i % SIZE - path[n-1] % SIZE, Math.floor(i / SIZE) - Math.floor(path[n-1] / SIZE))));
+}
 function draw(now) {
   if (connected && !paused && previousFrame) visualClock += (now - previousFrame) / 1800 * Number($('speed').value);
   previousFrame = now;
@@ -1464,13 +1486,14 @@ function draw(now) {
           ctx.fillStyle = '#3d4a50';
           ctx.fillRect(px + zoom * (1 - wide) / 2 - 1.5, py + zoom * (1 - wide) / 2 - 1.5, zoom * wide + 3, zoom * wide + 3);
         }
-        ctx.fillStyle = onWater ? '#546166' : '#6d7778';
+        const roadColor = t.road === 'highway' ? '#485565' : t.road === 'ramp' ? '#a78752' : onWater ? '#546166' : '#6d7778';
+        ctx.fillStyle = roadColor;
         ctx.fillRect(px + zoom * (1 - wide) / 2, py + zoom * (1 - wide) / 2, zoom * wide, zoom * wide);
-        ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : (onWater ? '#546166' : '#6d7778');
+        ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : roadColor;
         ctx.lineWidth = zoom * (t.road === 'highway' ? 0.8 : 0.58);
         ctx.lineCap = 'butt';
         for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-          if (at(world, x + dx, y + dy)?.road) {
+          if (roadLinked(x,y,dx,dy)) {
             ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
           }
         }
@@ -1497,11 +1520,14 @@ function draw(now) {
         ctx.lineWidth = 1;
         ctx.setLineDash([zoom * 0.15, zoom * 0.15]);
         for (const [dx, dy] of [[0, 1], [1, 0]]) {
-          if (at(world, x + dx, y + dy)?.road) {
+          if (roadLinked(x,y,dx,dy)) {
             ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
           }
         }
         ctx.setLineDash([]);
+      }
+      if (t.road === 'ramp') {
+        ctx.fillStyle = '#fff0c5'; ctx.font = `bold ${Math.max(7, zoom*.4)}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('R',px+zoom*.5,py+zoom*.65);
       }
       if (t.track) {
         if (t.terrain === 'water' && t.track !== 'metro') {
@@ -1537,6 +1563,15 @@ function draw(now) {
         ctx.fillRect(px, py, zoom, zoom);
       }
     }
+  }
+
+  for (const touch of analysis.highways?.blockedTouches || []) {
+    const x=touch.street%SIZE, y=Math.floor(touch.street/SIZE);
+    if (x<x0-1 || x>x1 || y<y0-1 || y>y1) continue;
+    const dx=touch.highway%SIZE-x, dy=Math.floor(touch.highway/SIZE)-y;
+    const cx=(x+.5+dx*.5-left)*zoom, cy=(y+.5+dy*.5-top)*zoom;
+    ctx.strokeStyle='#f07864'; ctx.lineWidth=Math.max(2,zoom*.10);
+    ctx.beginPath();ctx.moveTo(cx-dy*zoom*.23,cy-dx*zoom*.23);ctx.lineTo(cx+dy*zoom*.23,cy+dx*zoom*.23);ctx.stroke();
   }
 
   // Pass 2: buildings (with distinctive 2x2 details & ambient airport/port animations!)
@@ -1768,12 +1803,12 @@ function draw(now) {
     vehicle(cargo.path, phase, held ? '#e67360' : '#f4be66', 1.7);
   }
   for (const d of world.last.civic?.dispatches || []) {
-    if (world.tiles[d.from].building === d.type && d.path.every(i => world.tiles[i].road)) {
+    if (world.tiles[d.from].building === d.type && roadPathOpen(d.path)) {
       vehicle(d.path, visualClock * 6, d.type === 'fire' ? '#f49c7a' : '#89b5ef', 1);
     }
   }
   for (const [index, trip] of (world.last.transport?.journeys || []).entries()) {
-    if (trip.mode !== 'transit' && world.tiles[trip.home].building === 'home' && world.tiles[trip.home].pop > 0 && trip.path.every(i => world.tiles[i].road)) {
+    if (trip.mode !== 'transit' && world.tiles[trip.home].building === 'home' && world.tiles[trip.home].pop > 0 && (trip.mode === 'car' || trip.path.every(i => isLocalFront(world.tiles[i].road))) && roadPathOpen(trip.path)) {
       vehicle(trip.path, visualClock * (trip.mode === 'car' ? 5 : trip.mode === 'bike' ? 3 : 1.5) + index, trip.mode === 'bike' ? '#d8ea9a' : trip.mode === 'car' ? '#f6ead7' : '#e4bfc0', trip.mode === 'walk' ? 0.35 : 0.6);
     }
   }

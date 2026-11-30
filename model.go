@@ -308,7 +308,7 @@ func Adjacent(i int) []int {
 	return n
 }
 func Front(k Key) bool  { return k == "road" || k == "avenue" || k == "busLane" }
-func IsRoad(k Key) bool { return Front(k) || k == "highway" }
+func IsRoad(k Key) bool { return Front(k) || k == "highway" || k == "ramp" }
 func Population(w *World) int {
 	n := 0
 	for _, t := range w.Tiles {
@@ -476,11 +476,11 @@ func Build(w *World, x, y int, kind string) Result {
 		if t.Road == Key(kind) {
 			return failure("Already built.")
 		}
-		if (t.Track == "rail" || t.Track == "lrt") && (kind == "highway" || t.Terrain == "water") {
+		if (t.Track == "rail" || t.Track == "lrt") && ((kind == "highway" || kind == "ramp") || t.Terrain == "water") {
 			return failure("Surface rail crossings require a local road on dry land; expressways and water need separate infrastructure.")
 		}
-		if t.Track == "tram" && kind == "highway" {
-			return failure("Expressways cannot contain tram tracks.")
+		if t.Track == "tram" && (kind == "highway" || kind == "ramp") {
+			return failure("Expressways and ramps cannot contain tram tracks.")
 		}
 		if gradeTooSteepForNetwork(w, x, y, kind) {
 			return failure("Slope too steep (>1 level) for road grade. Flatten or smooth terrain first.")
@@ -556,7 +556,7 @@ func Build(w *World, x, y int, kind string) Result {
 	case "road":
 		t.Road = Key(kind)
 		t.Surface = ""
-		if kind != "highway" {
+		if Front(Key(kind)) {
 			BundleRoad(t)
 		}
 		if t.Terrain == "water" {
@@ -588,7 +588,7 @@ func Build(w *World, x, y int, kind string) Result {
 		for _, nb := range BuildingAdjacent(w, idx) {
 			if Front(w.Tiles[nb].Road) {
 				hasLocal = true
-			} else if w.Tiles[nb].Road == "highway" {
+			} else if w.Tiles[nb].Road == "highway" || w.Tiles[nb].Road == "ramp" {
 				hasHwy = true
 			}
 			if def.Mode != "" && w.Tiles[nb].Track == Key(def.Mode) {
@@ -599,7 +599,7 @@ func Build(w *World, x, y int, kind string) Result {
 			hasTrack = true
 		}
 		if !hasLocal && hasHwy {
-			return success(def.Name + " built — note: Expressways do not allow building frontage; add a Local road.")
+			return success(def.Name + " built — note: Expressways and ramps do not allow building frontage; add a Local road.")
 		}
 		if def.Mode == "rail" || def.Mode == "metro" || def.Mode == "lrt" || def.Mode == "tram" {
 			if !hasLocal && !hasTrack {
@@ -614,6 +614,9 @@ func Build(w *World, x, y int, kind string) Result {
 		} else if kind == "ferryTerminal" && !hasLocal {
 			return success(def.Name + " built — connect an adjacent local road to activate.")
 		}
+	}
+	if kind == "ramp" {
+		return success("Ramp built. Connect it to both a local street and an expressway; it provides no building frontage or automatic utility conduits.")
 	}
 	if LevelCrossing(*t) {
 		return success(def.Name + " level crossing built. Crossing waits apply to road and rail routes.")
@@ -640,6 +643,7 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
+	Highways   *HighwayAnalysis   `json:"highways,omitempty"`
 	Freight    *FreightAnalysis   `json:"freight,omitempty"`
 	Workforce  int                `json:"workforce"`
 	Groups     []RoadGroup        `json:"groups"`
@@ -665,6 +669,9 @@ type TransferPreview struct {
 }
 
 func Components(w *World, predicate func(*Tile) bool) ([]int, [][]int) {
+	return componentsWithEdges(w, predicate, nil)
+}
+func componentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, int) bool) ([]int, [][]int) {
 	labels := make([]int, Count)
 	for i := range labels {
 		labels[i] = -1
@@ -680,19 +687,19 @@ func Components(w *World, predicate func(*Tile) bool) ([]int, [][]int) {
 		for q := 0; q < len(queue); q++ {
 			cur := queue[q]
 			x, y := cur%Size, cur/Size
-			if x > 0 && labels[cur-1] < 0 && predicate(&w.Tiles[cur-1]) {
+			if x > 0 && labels[cur-1] < 0 && predicate(&w.Tiles[cur-1]) && (edge == nil || edge(cur, cur-1)) {
 				labels[cur-1] = id
 				queue = append(queue, cur-1)
 			}
-			if x < Size-1 && labels[cur+1] < 0 && predicate(&w.Tiles[cur+1]) {
+			if x < Size-1 && labels[cur+1] < 0 && predicate(&w.Tiles[cur+1]) && (edge == nil || edge(cur, cur+1)) {
 				labels[cur+1] = id
 				queue = append(queue, cur+1)
 			}
-			if y > 0 && labels[cur-Size] < 0 && predicate(&w.Tiles[cur-Size]) {
+			if y > 0 && labels[cur-Size] < 0 && predicate(&w.Tiles[cur-Size]) && (edge == nil || edge(cur, cur-Size)) {
 				labels[cur-Size] = id
 				queue = append(queue, cur-Size)
 			}
-			if y < Size-1 && labels[cur+Size] < 0 && predicate(&w.Tiles[cur+Size]) {
+			if y < Size-1 && labels[cur+Size] < 0 && predicate(&w.Tiles[cur+Size]) && (edge == nil || edge(cur, cur+Size)) {
 				labels[cur+Size] = id
 				queue = append(queue, cur+Size)
 			}
@@ -706,7 +713,7 @@ func Analyze(w *World) *Analysis {
 }
 
 func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
-	labels, groups := Components(w, func(t *Tile) bool { return IsRoad(t.Road) })
+	labels, groups := RoadComponents(w)
 	var waterLabels []int
 	var waterExt []bool
 	a := &Analysis{Status: map[int]*Status{}, RoadLabels: labels, Lines: []Line{}, Groups: make([]RoadGroup, len(groups)), Population: Population(w)}
@@ -769,13 +776,13 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		if !st.Road {
 			adjHighway := false
 			for _, nb := range BuildingAdjacent(w, i) {
-				if w.Tiles[nb].Road == "highway" {
+				if w.Tiles[nb].Road == "highway" || w.Tiles[nb].Road == "ramp" {
 					adjHighway = true
 					break
 				}
 			}
 			if adjHighway {
-				st.Reason = "No local road access (Expressways do not allow building frontage)"
+				st.Reason = "No local road access (Expressways and ramps do not allow building frontage)"
 			} else {
 				st.Reason = "No local road access"
 			}
@@ -1021,6 +1028,9 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	a.Tourism = AnalyzeTourism(w, a)
 	a.Space = AnalyzeSpace(w, a)
 	a.Freight = AnalyzeFreight(w, a)
+	if fullSnapshot {
+		a.Highways = AnalyzeHighways(w)
+	}
 	if fullSnapshot {
 		a.Labor = AnalyzeLabor(w, a)
 	}

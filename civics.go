@@ -152,7 +152,7 @@ func civicReach(w *World, i int) *Reach {
 			continue
 		}
 		for _, j := range Adjacent(at) {
-			if w.Tiles[j].Road != "" && r.distance[j] < 0 {
+			if RoadConnection(w.Tiles[at], w.Tiles[j]) && r.distance[j] < 0 {
 				r.distance[j] = r.distance[at] + 1
 				r.previous[j] = at
 				queue = append(queue, j)

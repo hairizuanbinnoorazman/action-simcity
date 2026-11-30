@@ -24,13 +24,21 @@
       "color": "#f0a96b",
       "hint": "Dedicated bus priority street with utility conduits. Faster, higher-reliability BRT corridors."
     },
+    "ramp": {
+      "name": "Expressway ramp",
+      "cost": 60,
+      "upkeep": 0.6,
+      "kind": "road",
+      "color": "#e8b974",
+      "hint": "Connect a local street to an expressway through ramp tiles. Vehicles only; no frontage or new conduits. Existing utility layers remain when upgrading a street. Ordinary street/highway adjacency has no access."
+    },
     "highway": {
       "name": "Expressway",
       "cost": 45,
       "upkeep": 0.5,
       "kind": "road",
       "color": "#c2c6d0",
-      "hint": "Regional corridor. Connect to local roads; buildings cannot front onto it."
+      "hint": "Access-controlled corridor. Use Expressway ramps to enter from streets; touching a street is not an entrance. No building frontage or pedestrians/cycles."
     },
     "rail": {
       "name": "Railway",
@@ -509,7 +517,8 @@
       "road",
       "avenue",
       "busLane",
-      "highway"
+      "highway",
+      "ramp"
     ],
     "Rail": [
       "rail",
