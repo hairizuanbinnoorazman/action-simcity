@@ -16,6 +16,14 @@
       "color": "#7cc9ac",
       "hint": "Road access plus protected cycling. Faster, safer cycling routes to jobs."
     },
+    "busLane": {
+      "name": "Bus / BRT lane",
+      "cost": 34,
+      "upkeep": 0.35,
+      "kind": "road",
+      "color": "#f0a96b",
+      "hint": "Dedicated bus priority street with utility conduits. Faster, higher-reliability BRT corridors."
+    },
     "highway": {
       "name": "Expressway",
       "cost": 45,
@@ -56,6 +64,23 @@
       "color": "#ed91b7",
       "hint": "Embedded railway: lay on local roads or bike avenues. Needs two Tram stops."
     },
+    "busStop": {
+      "name": "Bus / BRT stop",
+      "cost": 180,
+      "upkeep": 1.5,
+      "color": "#f0a96b",
+      "mode": "bus",
+      "sector": "transport",
+      "hint": "Place beside any local road, bike avenue or bus lane. Two stops + an active Bus depot activate bus/BRT service."
+    },
+    "busDepot": {
+      "name": "Bus depot",
+      "cost": 850,
+      "upkeep": 8,
+      "color": "#d88a4c",
+      "sector": "transport",
+      "hint": "Houses and maintains bus/BRT fleets on its connected road network. Needs road and utilities."
+    },
     "home": {
       "name": "Housing",
       "cost": 120,
@@ -68,6 +93,7 @@
       "cost": 250,
       "upkeep": 1,
       "color": "#5ca9d1",
+      "sector": "retail_tourism",
       "hint": "Provides 12 jobs. Consumes manufactured goods."
     },
     "factory": {
@@ -75,13 +101,15 @@
       "cost": 800,
       "upkeep": 4,
       "color": "#d99e59",
-      "hint": "Provides 24 jobs and produces goods. Needs road, power and water."
+      "sector": "industry",
+      "hint": "Provides 24 jobs and produces goods. Needs road, power and water. Emits air, noise and soil pollution."
     },
     "farm": {
       "name": "Farm",
       "cost": 450,
       "upkeep": 2,
       "color": "#b0c96b",
+      "sector": "agriculture",
       "hint": "Produces 24 food/month. Needs road, power and water."
     },
     "power": {
@@ -89,13 +117,15 @@
       "cost": 1800,
       "upkeep": 12,
       "color": "#ecc76b",
-      "hint": "Generates 30 power units/month. Needs road access and a cable connection."
+      "sector": "utilities",
+      "hint": "Generates 30 power units/month. Needs road access and a cable connection. Emits air and carbon."
     },
     "water": {
       "name": "Water works",
       "cost": 1400,
       "upkeep": 10,
       "color": "#6dd4df",
+      "sector": "utilities",
       "hint": "Pumps 30 water and treats 30 sewage units/month. Requires road, cable, pipe and sewer connections."
     },
     "cable": {
@@ -147,20 +177,22 @@
       "kind": "erase",
       "field": "sewer",
       "color": "#c5a287",
-      "hint": "Removes only the sewer layer; untreated wastewater blocks consumers."
+      "hint": "Removes only the sewer layer; untreated wastewater blocks consumers and pollutes water."
     },
     "solar": {
       "name": "Solar farm",
       "cost": 1200,
       "upkeep": 3,
       "color": "#e6bf65",
-      "hint": "Generates 2.4–8 power units/month across a 12-month seasonal cycle. Needs road and cable."
+      "sector": "utilities",
+      "hint": "Generates 2.4–8 clean power units/month across a 12-month cycle with zero air/carbon emissions."
     },
     "battery": {
       "name": "Battery",
       "cost": 900,
       "upkeep": 2,
       "color": "#e6bf65",
+      "sector": "utilities",
       "hint": "Stores up to 24 energy units, charging/discharging at most 8 per month. Starts empty."
     },
     "well": {
@@ -168,6 +200,7 @@
       "cost": 1000,
       "upkeep": 7,
       "color": "#69d2e4",
+      "sector": "utilities",
       "hint": "Pumps 60 water units/month with road and power. Separate sewage treatment required."
     },
     "sewage": {
@@ -175,6 +208,7 @@
       "cost": 1400,
       "upkeep": 9,
       "color": "#c5a287",
+      "sector": "utilities",
       "hint": "Treats 80 sewage units/month. Needs road, cable and sewer connection."
     },
     "tank": {
@@ -182,6 +216,7 @@
       "cost": 700,
       "upkeep": 2,
       "color": "#69d2e4",
+      "sector": "utilities",
       "hint": "Stores 24 water units, filling/draining at most 8 per month. Starts empty; gravity discharge needs no power."
     },
     "school": {
@@ -189,6 +224,7 @@
       "cost": 1400,
       "upkeep": 10,
       "color": "#c7bc7b",
+      "sector": "education_research",
       "hint": "60 student places at full staffing/funding. Needs road and utilities; education builds over time."
     },
     "police": {
@@ -196,6 +232,7 @@
       "cost": 1200,
       "upkeep": 10,
       "color": "#8aaee1",
+      "sector": "civic_safety",
       "hint": "Protects 160 residents, up to 24 road steps away. Staffing and budget limit coverage."
     },
     "fire": {
@@ -203,6 +240,7 @@
       "cost": 1600,
       "upkeep": 12,
       "color": "#e99a7e",
+      "sector": "civic_safety",
       "hint": "Protects 240 residents, up to 24 road steps away. Two engines at full staffing/funding."
     },
     "clinic": {
@@ -210,20 +248,22 @@
       "cost": 900,
       "upkeep": 7,
       "color": "#ec9691",
-      "hint": "Adds 20% housing capacity on its connected road network."
+      "sector": "civic_safety",
+      "hint": "Adds 20% housing capacity on its connected road network and cushions pollution health impacts."
     },
     "park": {
       "name": "Park",
       "cost": 250,
       "upkeep": 1,
       "color": "#90b889",
-      "hint": "Adds 10% housing capacity on its connected road network."
+      "hint": "Adds 10% housing capacity on its connected road network and softens nearby air/noise pollution."
     },
     "lab": {
       "name": "Research lab",
       "cost": 1600,
       "upkeep": 6,
       "color": "#b6a3e5",
+      "sector": "education_research",
       "hint": "Fund research in the Strategy panel. Requires utilities and 24 residents."
     },
     "stationRail": {
@@ -232,6 +272,7 @@
       "upkeep": 4,
       "color": "#e8b56a",
       "mode": "rail",
+      "sector": "transport",
       "hint": "Place beside railway AND a local road. Two connected stations activate a service."
     },
     "stationMetro": {
@@ -240,6 +281,7 @@
       "upkeep": 5,
       "color": "#b09ef3",
       "mode": "metro",
+      "sector": "transport",
       "hint": "Place beside metro track AND a local road."
     },
     "stationLrt": {
@@ -248,6 +290,7 @@
       "upkeep": 3,
       "color": "#71c5ed",
       "mode": "lrt",
+      "sector": "transport",
       "hint": "Place beside LRT track AND a local road."
     },
     "stationTram": {
@@ -256,7 +299,189 @@
       "upkeep": 2,
       "color": "#ed91b7",
       "mode": "tram",
+      "sector": "transport",
       "hint": "Place beside embedded tram track AND a local road."
+    },
+    "hotel": {
+      "name": "Hotel",
+      "cost": 900,
+      "upkeep": 8,
+      "color": "#64c7b5",
+      "sector": "retail_tourism",
+      "hint": "Houses up to 40 overnight tourists and provides 14 hospitality jobs. Needs road and utilities."
+    },
+    "mall": {
+      "name": "Large mall",
+      "cost": 2800,
+      "upkeep": 22,
+      "color": "#4ea5dc",
+      "footprint": [2, 2],
+      "sector": "retail_tourism",
+      "hint": "2×2 regional retail centre (32 jobs). Consumes goods, attracts shoppers and competes with small shops."
+    },
+    "expo": {
+      "name": "Expo centre",
+      "cost": 4200,
+      "upkeep": 30,
+      "color": "#e8c06f",
+      "footprint": [2, 2],
+      "sector": "retail_tourism",
+      "hint": "2×2 convention hall (28 jobs). Schedule trade fairs in Tourism to draw business visitors and hotel stays."
+    },
+    "concert": {
+      "name": "Concert hall",
+      "cost": 3400,
+      "upkeep": 24,
+      "color": "#d97fc4",
+      "footprint": [2, 2],
+      "sector": "retail_tourism",
+      "hint": "2×2 performance arena (22 jobs). Schedule concerts for ticket surges; generates local noise."
+    },
+    "landmark": {
+      "name": "Designer landmark",
+      "cost": 6500,
+      "upkeep": 36,
+      "color": "#f2d68b",
+      "footprint": [2, 2],
+      "sector": "retail_tourism",
+      "hint": "2×2 signature architecture (16 jobs). Boosts cultural tourism with diminishing returns and high upkeep."
+    },
+    "ferryTerminal": {
+      "name": "Ferry terminal",
+      "cost": 850,
+      "upkeep": 6,
+      "color": "#62b9e3",
+      "mode": "ferry",
+      "sector": "transport",
+      "hint": "Place on dry land beside navigable river/canal AND a local road. Two terminals activate ferry service."
+    },
+    "marina": {
+      "name": "Marina",
+      "cost": 1300,
+      "upkeep": 10,
+      "color": "#74d0d9",
+      "sector": "retail_tourism",
+      "hint": "Waterfront leisure berths beside navigable water + road (10 jobs). Draws leisure visitors; not for cargo."
+    },
+    "cargoPort": {
+      "name": "Cargo port",
+      "cost": 3200,
+      "upkeep": 24,
+      "color": "#c98b5b",
+      "footprint": [2, 2],
+      "sector": "transport",
+      "hint": "2×2 maritime freight berth beside navigable water + road (30 jobs). Boosts external trade; emits air/noise."
+    },
+    "airport": {
+      "name": "Passenger airport",
+      "cost": 5500,
+      "upkeep": 42,
+      "color": "#90bce8",
+      "footprint": [2, 2],
+      "sector": "transport",
+      "hint": "2×2 regional passenger airport (36 jobs). Brings external tourists and business travelers; loud and high emissions."
+    },
+    "cargoAirport": {
+      "name": "Cargo airfield",
+      "cost": 4400,
+      "upkeep": 34,
+      "color": "#b49c74",
+      "footprint": [2, 2],
+      "sector": "transport",
+      "hint": "2×2 air freight apron & warehouse (26 jobs). High-value goods export capacity; requires goods and road access."
+    },
+    "privateJet": {
+      "name": "Private jet terminal",
+      "cost": 3800,
+      "upkeep": 30,
+      "color": "#d9c282",
+      "sector": "transport",
+      "hint": "General aviation hangar (12 jobs). High fees from wealthy/business visitors when venues exist; high carbon/noise."
+    },
+    "spaceCampus": {
+      "name": "Space R&D campus",
+      "cost": 4800,
+      "upkeep": 32,
+      "color": "#9b8ef0",
+      "footprint": [2, 2],
+      "sector": "aerospace",
+      "hint": "2×2 aerospace engineering hub (28 skilled jobs). Unlocks space-sector research and launch contracts."
+    },
+    "launchComplex": {
+      "name": "Launch complex",
+      "cost": 7500,
+      "upkeep": 50,
+      "color": "#f08d6c",
+      "footprint": [2, 2],
+      "sector": "aerospace",
+      "hint": "2×2 orbital pad & integration hall (36 jobs). Builds and launches rockets; loud noise and exclusion impact."
+    },
+    "recoveryPad": {
+      "name": "Recovery & refurb pad",
+      "cost": 5200,
+      "upkeep": 35,
+      "color": "#7fd4b0",
+      "footprint": [2, 2],
+      "sector": "aerospace",
+      "hint": "2×2 booster landing & refurbishment facility (24 jobs). Required to recover and reuse orbital boosters."
+    },
+    "raise": {
+      "name": "Raise terrain",
+      "cost": 30,
+      "kind": "terrain",
+      "color": "#b9c48c",
+      "hint": "Raises elevation by +1 (max +6). Cannot elevate occupied buildings or create steep cliffs under networks."
+    },
+    "lower": {
+      "name": "Lower terrain",
+      "cost": 30,
+      "kind": "terrain",
+      "color": "#89a87a",
+      "hint": "Lowers elevation by -1. Grading below 0 beside the river extends navigable water."
+    },
+    "flatten": {
+      "name": "Flatten terrain",
+      "cost": 25,
+      "kind": "terrain",
+      "color": "#a8b58b",
+      "hint": "Levels empty land to elevation 0 (or chosen target height) for building foundations and rail grades."
+    },
+    "smooth": {
+      "name": "Smooth slope",
+      "cost": 20,
+      "kind": "terrain",
+      "color": "#9cb08c",
+      "hint": "Gently averages tile height with surrounding land to remove steep grades."
+    },
+    "canal": {
+      "name": "Canal / pond",
+      "cost": 65,
+      "kind": "terrain",
+      "color": "#5f9db0",
+      "hint": "Excavates water: connects as a navigable canal if adjacent to river/canal, or forms a decorative inland pond."
+    },
+    "trees": {
+      "name": "Plant woodland",
+      "cost": 15,
+      "upkeep": 0.2,
+      "kind": "landscape",
+      "color": "#5e9e68",
+      "hint": "Plants trees on open land. Provides local shade and modest air/noise buffering; does not erase heavy pollution."
+    },
+    "plaza": {
+      "name": "Public plaza",
+      "cost": 60,
+      "upkeep": 0.6,
+      "kind": "landscape",
+      "color": "#cfc6a8",
+      "hint": "Landscaped public gathering space. Boosts nearby venue/landmark appeal when served by road access."
+    },
+    "clearLandscape": {
+      "name": "Clear surface",
+      "cost": 5,
+      "kind": "landscape",
+      "color": "#b89f86",
+      "hint": "Removes planted trees, plazas or decorative ponds without removing buildings or utilities."
     },
     "bulldoze": {
       "name": "Bulldoze",
@@ -268,13 +493,14 @@
       "name": "Inspect",
       "cost": 0,
       "color": "#ffffff",
-      "hint": "Select a tile for connections, services and residents."
+      "hint": "Select a tile for connections, services, elevation, pollution and residents."
     }
   },
   "groups": {
     "Streets": [
       "road",
       "avenue",
+      "busLane",
       "highway"
     ],
     "Rail": [
@@ -285,7 +511,9 @@
       "stationRail",
       "stationMetro",
       "stationLrt",
-      "stationTram"
+      "stationTram",
+      "busStop",
+      "busDepot"
     ],
     "Districts": [
       "home",
@@ -316,6 +544,34 @@
       "sewage",
       "tank"
     ],
+    "Venues": [
+      "hotel",
+      "mall",
+      "expo",
+      "concert",
+      "landmark"
+    ],
+    "Air & Sea": [
+      "ferryTerminal",
+      "marina",
+      "cargoPort",
+      "airport",
+      "cargoAirport",
+      "privateJet",
+      "spaceCampus",
+      "launchComplex",
+      "recoveryPad"
+    ],
+    "Terrain": [
+      "raise",
+      "lower",
+      "flatten",
+      "smooth",
+      "canal",
+      "trees",
+      "plaza",
+      "clearLandscape"
+    ],
     "Tools": [
       "inspect",
       "bulldoze"
@@ -328,6 +584,9 @@
     "Districts",
     "Services",
     "Utilities",
+    "Venues",
+    "Air & Sea",
+    "Terrain",
     "Tools"
   ]
 }

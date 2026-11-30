@@ -30,3 +30,8 @@ Show affected buildings, roads, tracks, cables, pipes and sewers in the preview.
 4. Drainage/flood consequences follow the implemented water model and remain inspectable; a decorative pond is not falsely presented as a functioning reservoir.
 5. Parks/paths need public access and upkeep; landscaping appeal and visitor demand reflect actual usable surroundings.
 6. Large brushes update only affected chunks/graphs, with measured performance on developed maps and persistent save/load of heights, vegetation and affected networks.
+
+## Implemented checkpoint — 2026-11-30
+
+- **Terrain grading & public realm (`landscaping.go`):** Raise, Lower, Flatten (target height 0–6), Smooth, Canal/pond (navigable river-adjacent canals vs clearly labeled non-navigable inland decorative ponds), Plant woodland, Public plaza, and Clear surface tools with 1×1, 3×3, and 5×5 brushes.
+- **Validation & previews:** Server-side `/api/terrain-preview` reports exact earthworks cost, cut/fill volume, utility conduit conflicts, adjacent-structure cliff guards, and shoreline reclamation warnings before commit; dry-land cuts interrupt underground utilities through the normal network model; steep slopes (>1 level) reject building foundations and road/rail grades; elevation and surfaces persist across saves. Earthworks undo and full flood-hydrology simulation remain future expansion.

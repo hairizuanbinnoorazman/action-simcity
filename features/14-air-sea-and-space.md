@@ -63,3 +63,10 @@ Acceptance: a city with sufficient research and industry can unlock reuse, inves
 ## Delivery order
 
 Complete buses and city logistics first. Add ferries, cargo ports/marinas and airports after stable land-based networks and freight. Add the space-sector progression when research, skilled labor, industrial recipes, regional contracts and market competition are functioning. Preserve the entire requested end state while delivering these stages; the roadmap does not redefine the final scope.
+
+## Implemented checkpoint — 2026-11-30
+
+- **Buses & BRT:** Bus depot, Bus/BRT stops, and dedicated Bus/BRT lanes operate in `transport.go` with fleet/fare controls, reliability differentiation, multimodal rail transfers, and animated road vehicles.
+- **Maritime:** Navigable water graph (`WaterComponents`), urban Ferry lines between river/canal terminals with animated ferries, waterfront Marinas (leisure demand/revenue), and 2×2 Cargo ports (inland-connected goods exports). Intercity cruise terminals and dredging remain future expansion.
+- **Aviation:** 2×2 Passenger airports, 2×2 Cargo airfields, and Private jet terminals with runway slots, component connectivity checks, air-cargo exports, premium visitor demand, and air/noise/carbon tradeoffs.
+- **Space sector:** 2×2 Space R&D campus, 2×2 Launch complex, and 2×2 Recovery & refurb pad driving 5 progression stages (Basic expendable → Reliable orbital → Recovery demonstrations → Partial reuse → Mature reusable launch), explicit research-vs-adoption upgrades, vehicle manufacturing/refurbishment/retirement lifecycles, reliability-gated regional contracts, cost-per-payload tracking, and rolling market share against AI rivals (Harbor Orbital & Highland Launch).

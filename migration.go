@@ -16,7 +16,7 @@ type MigrationReport struct {
 	Homes     map[int]*HomeMigration `json:"homes"`
 }
 
-var migrationCauses = map[string]bool{"No road access": true, "Power shortfall": true, "Water shortfall": true, "Sewage treatment": true, "Food shortage": true, "High residential tax": true, "Unreachable jobs": true, "Fire displacement": true}
+var migrationCauses = map[string]bool{"No road access": true, "Power shortfall": true, "Water shortfall": true, "Sewage treatment": true, "Food shortage": true, "High residential tax": true, "Unreachable jobs": true, "Fire displacement": true, "Severe pollution": true, "Civil unrest": true}
 
 func NewMigration(before int) *MigrationReport {
 	return &MigrationReport{Before: before, Causes: map[string]int{}, Homes: map[int]*HomeMigration{}}

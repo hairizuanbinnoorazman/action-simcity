@@ -33,16 +33,20 @@ func (k *Key) UnmarshalJSON(b []byte) error {
 }
 
 type Tile struct {
-	Terrain     string  `json:"terrain"`
-	Road        Key     `json:"road"`
-	Track       Key     `json:"track"`
-	Building    Key     `json:"building"`
-	Pop         int     `json:"pop"`
-	U           uint8   `json:"u,omitempty"`
-	Energy      float64 `json:"energy,omitempty"`
-	StoredWater float64 `json:"storedWater,omitempty"`
-	Education   float64 `json:"education,omitempty"`
-	Fire        int     `json:"fire,omitempty"`
+	Terrain       string  `json:"terrain"`
+	Road          Key     `json:"road"`
+	Track         Key     `json:"track"`
+	Building      Key     `json:"building"`
+	Pop           int     `json:"pop"`
+	U             uint8   `json:"u,omitempty"`
+	Energy        float64 `json:"energy,omitempty"`
+	StoredWater   float64 `json:"storedWater,omitempty"`
+	Education     float64 `json:"education,omitempty"`
+	Fire          int     `json:"fire,omitempty"`
+	Elevation     int     `json:"elevation,omitempty"`
+	Surface       Key     `json:"surface,omitempty"`
+	PartOf        int     `json:"partOf,omitempty"`
+	SoilPollution float64 `json:"soilPollution,omitempty"`
 }
 type LineConfig struct {
 	Fleet int `json:"fleet"`
@@ -62,6 +66,9 @@ type History struct {
 	Money      float64 `json:"money"`
 	Food       float64 `json:"food"`
 	Goods      float64 `json:"goods"`
+	Resentment float64 `json:"resentment,omitempty"`
+	Pollution  float64 `json:"pollution,omitempty"`
+	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
 	Migration        *MigrationReport `json:"populationChange,omitempty"`
@@ -76,39 +83,54 @@ type Last struct {
 	Transport        *TransportReport `json:"transport,omitempty"`
 	Civic            *CivicReport     `json:"civic,omitempty"`
 	Utilities        *UtilityReport   `json:"utilities,omitempty"`
+	Pollution        *PollutionReport `json:"pollution,omitempty"`
+	Labor            *LaborReport     `json:"labor,omitempty"`
+	Tourism          *TourismReport   `json:"tourism,omitempty"`
+	Maritime         *MaritimeReport  `json:"maritime,omitempty"`
+	Aviation         *AviationReport  `json:"aviation,omitempty"`
+	Space            *SpaceReport     `json:"space,omitempty"`
 }
 type World struct {
-	Version        int                   `json:"version"`
-	UtilityVersion int                   `json:"utilityVersion"`
-	Size           int                   `json:"size"`
-	Tiles          []Tile                `json:"tiles"`
-	Money          float64               `json:"money"`
-	Month          int                   `json:"month"`
-	Food           float64               `json:"food"`
-	Goods          float64               `json:"goods"`
-	Population     int                   `json:"population"`
-	Research       float64               `json:"research"`
-	Tech           bool                  `json:"tech"`
-	Funding        int                   `json:"funding"`
-	Tax            int                   `json:"tax"`
-	CivicBudget    map[string]int        `json:"civicBudget"`
-	Incidents      []Incident            `json:"incidents"`
-	TransitConfig  map[string]LineConfig `json:"transitConfig"`
-	Shipments      []Shipment            `json:"shipments"`
-	Neighbors      map[string]float64    `json:"neighbors"`
-	History        []History             `json:"history"`
-	Last           Last                  `json:"last"`
-	Message        string                `json:"message"`
+	Version              int                   `json:"version"`
+	UtilityVersion       int                   `json:"utilityVersion"`
+	Size                 int                   `json:"size"`
+	Tiles                []Tile                `json:"tiles"`
+	Money                float64               `json:"money"`
+	Month                int                   `json:"month"`
+	Food                 float64               `json:"food"`
+	Goods                float64               `json:"goods"`
+	Population           int                   `json:"population"`
+	Research             float64               `json:"research"`
+	Tech                 bool                  `json:"tech"`
+	Funding              int                   `json:"funding"`
+	Tax                  int                   `json:"tax"`
+	CivicBudget          map[string]int        `json:"civicBudget"`
+	Incidents            []Incident            `json:"incidents"`
+	TransitConfig        map[string]LineConfig `json:"transitConfig"`
+	Shipments            []Shipment            `json:"shipments"`
+	Neighbors            map[string]float64    `json:"neighbors"`
+	History              []History             `json:"history"`
+	Last                 Last                  `json:"last"`
+	Message              string                `json:"message"`
+	Resentment           float64               `json:"resentment,omitempty"`
+	UnrestStage          string                `json:"unrestStage,omitempty"`
+	HighResentmentMonths int                   `json:"highResentmentMonths,omitempty"`
+	PolicyPrograms       map[string]int        `json:"policyPrograms,omitempty"`
+	ScheduledEvents      []ScheduledEvent      `json:"scheduledEvents,omitempty"`
+	TourismReputation    float64               `json:"tourismReputation,omitempty"`
+	Space                *SpaceState           `json:"space,omitempty"`
 }
 type Tool struct {
-	Name   string  `json:"name"`
-	Cost   float64 `json:"cost"`
-	Upkeep float64 `json:"upkeep,omitempty"`
-	Kind   string  `json:"kind,omitempty"`
-	Field  string  `json:"field,omitempty"`
-	Color  string  `json:"color"`
-	Hint   string  `json:"hint"`
-	Mode   string  `json:"mode,omitempty"`
+	Name      string  `json:"name"`
+	Cost      float64 `json:"cost"`
+	Upkeep    float64 `json:"upkeep,omitempty"`
+	Kind      string  `json:"kind,omitempty"`
+	Field     string  `json:"field,omitempty"`
+	Color     string  `json:"color"`
+	Hint      string  `json:"hint"`
+	Mode      string  `json:"mode,omitempty"`
+	Footprint [2]int  `json:"footprint,omitempty"`
+	Sector    string  `json:"sector,omitempty"`
 }
 type Catalog struct {
 	Tools      map[string]Tool     `json:"tools"`
@@ -119,14 +141,105 @@ type Catalog struct {
 
 var catalog Catalog
 
+func ToolFootprint(kind string) (int, int) {
+	t, ok := catalog.Tools[kind]
+	if !ok || t.Footprint[0] <= 1 && t.Footprint[1] <= 1 {
+		return 1, 1
+	}
+	fw, fh := t.Footprint[0], t.Footprint[1]
+	if fw < 1 {
+		fw = 1
+	}
+	if fh < 1 {
+		fh = 1
+	}
+	return fw, fh
+}
+
+func AnchorIndex(w *World, i int) int {
+	if !validTile(i) {
+		return i
+	}
+	if w.Tiles[i].PartOf > 0 && validTile(w.Tiles[i].PartOf-1) {
+		return w.Tiles[i].PartOf - 1
+	}
+	return i
+}
+
+func FootprintCells(w *World, anchor int) []int {
+	if !validTile(anchor) {
+		return nil
+	}
+	b := w.Tiles[anchor].Building
+	if b == "" {
+		return []int{anchor}
+	}
+	fw, fh := ToolFootprint(string(b))
+	if fw == 1 && fh == 1 {
+		return []int{anchor}
+	}
+	ax, ay := anchor%Size, anchor/Size
+	cells := make([]int, 0, fw*fh)
+	for dy := 0; dy < fh; dy++ {
+		for dx := 0; dx < fw; dx++ {
+			nx, ny := ax+dx, ay+dy
+			if nx < Size && ny < Size {
+				cells = append(cells, ny*Size+nx)
+			}
+		}
+	}
+	return cells
+}
+
+func BuildingAdjacent(w *World, anchor int) []int {
+	cells := FootprintCells(w, anchor)
+	if len(cells) == 1 {
+		return Adjacent(anchor)
+	}
+	inFoot := map[int]bool{}
+	for _, c := range cells {
+		inFoot[c] = true
+	}
+	seen := map[int]bool{}
+	out := []int{}
+	for _, c := range cells {
+		for _, j := range Adjacent(c) {
+			if !inFoot[j] && !seen[j] {
+				seen[j] = true
+				out = append(out, j)
+			}
+		}
+	}
+	return out
+}
+
 func NewWorld() *World {
-	w := &World{Version: 1, UtilityVersion: 1, Size: Size, Tiles: make([]Tile, Count), Money: 50000, Food: 200, Goods: 80, Tax: 10, CivicBudget: map[string]int{"school": 100, "police": 100, "fire": 100}, Incidents: []Incident{}, TransitConfig: map[string]LineConfig{}, Shipments: []Shipment{}, Neighbors: map[string]float64{"Harbor": 0, "Highland": 0}, History: []History{}, Message: "Welcome. Extend the west connection and build your first neighborhood."}
+	w := &World{
+		Version:         1,
+		UtilityVersion:  1,
+		Size:            Size,
+		Tiles:           make([]Tile, Count),
+		Money:           50000,
+		Food:            200,
+		Goods:           80,
+		Tax:             10,
+		CivicBudget:     map[string]int{"school": 100, "police": 100, "fire": 100},
+		Incidents:       []Incident{},
+		TransitConfig:   map[string]LineConfig{},
+		Shipments:       []Shipment{},
+		Neighbors:       map[string]float64{"Harbor": 0, "Highland": 0},
+		History:         []History{},
+		PolicyPrograms:  map[string]int{},
+		ScheduledEvents: []ScheduledEvent{},
+		Message:         "Welcome. Extend the west connection and build your first neighborhood.",
+	}
 	for i := range w.Tiles {
 		x, y := i%Size, i/Size
 		t := &w.Tiles[i]
 		t.Terrain = "land"
 		if float64(x) > 94+math.Sin(float64(y)/12)*5 && float64(x) < 102+math.Sin(float64(y)/12)*5 {
 			t.Terrain = "water"
+			t.Elevation = -1
 		}
 	}
 	for x := 0; x <= 20; x++ {
@@ -142,12 +255,23 @@ func (w *World) Clone() *World {
 	c.CivicBudget = copyMap(w.CivicBudget)
 	c.TransitConfig = copyMap(w.TransitConfig)
 	c.Neighbors = copyMap(w.Neighbors)
+	c.PolicyPrograms = copyMap(w.PolicyPrograms)
 	c.Shipments = append([]Shipment{}, w.Shipments...)
 	c.History = append([]History{}, w.History...)
 	c.Incidents = append([]Incident{}, w.Incidents...)
+	c.ScheduledEvents = append([]ScheduledEvent{}, w.ScheduledEvents...)
+	if w.Space != nil {
+		sp := *w.Space
+		sp.Vehicles = append([]SpaceVehicle{}, w.Space.Vehicles...)
+		sp.Contracts = append([]SpaceContract{}, w.Space.Contracts...)
+		c.Space = &sp
+	}
 	return &c
 }
 func copyMap[K comparable, V any](m map[K]V) map[K]V {
+	if m == nil {
+		return map[K]V{}
+	}
 	r := make(map[K]V, len(m))
 	for k, v := range m {
 		r[k] = v
@@ -171,7 +295,7 @@ func Adjacent(i int) []int {
 	}
 	return n
 }
-func Front(k Key) bool  { return k == "road" || k == "avenue" }
+func Front(k Key) bool  { return k == "road" || k == "avenue" || k == "busLane" }
 func IsRoad(k Key) bool { return Front(k) || k == "highway" }
 func Population(w *World) int {
 	n := 0
@@ -206,7 +330,11 @@ func Build(w *World, x, y int, kind string) Result {
 	if !ok || kind == "inspect" || x < 0 || y < 0 || x >= Size || y >= Size {
 		return failure("Choose a valid tile and construction tool.")
 	}
-	t := &w.Tiles[y*Size+x]
+	if def.Kind == "terrain" || def.Kind == "landscape" {
+		return ApplyTerrain(w, x, y, 0, kind, 0)
+	}
+	idx := y*Size + x
+	t := &w.Tiles[idx]
 	if def.Kind == "utility" || def.Kind == "erase" {
 		level := 2
 		if def.Kind == "erase" {
@@ -223,26 +351,51 @@ func Build(w *World, x, y int, kind string) Result {
 		return success(def.Name + ": utility layer updated.")
 	}
 	if kind == "bulldoze" {
-		if t.Building == "" && t.Track == "" && t.Road == "" {
+		if t.Building == "" && t.PartOf == 0 && t.Track == "" && t.Road == "" && t.Surface == "" {
 			return failure("Nothing to remove.")
 		}
+		demolishCost := 5.0
+		emergency := false
 		if w.Money < 5 {
-			return failure("Need $5 to demolish.")
+			demolishCost = 0
+			emergency = true
 		}
-		if t.Building != "" {
-			w.Population = maxInt(0, w.Population-t.Pop)
-			t.Building = ""
-			t.Pop = 0
-			t.Energy = 0
-			t.StoredWater = 0
-			t.Education = 0
-			t.Fire = 0
+		if t.Building != "" || t.PartOf > 0 {
+			anchor := AnchorIndex(w, idx)
+			cells := FootprintCells(w, anchor)
+			at := &w.Tiles[anchor]
+			if at.Building == "expo" || at.Building == "concert" {
+				for ei := range w.ScheduledEvents {
+					ev := &w.ScheduledEvents[ei]
+					if ev.VenueTile == anchor && ev.Status == "scheduled" {
+						ev.Status = "cancelled"
+						w.Money += math.Round(ev.BookingCost * 0.5)
+					}
+				}
+			}
+			w.Population = maxInt(0, w.Population-at.Pop)
+			at.Building = ""
+			at.Pop = 0
+			at.Energy = 0
+			at.StoredWater = 0
+			at.Education = 0
+			at.Fire = 0
+			for _, c := range cells {
+				if c != anchor {
+					w.Tiles[c].PartOf = 0
+				}
+			}
 		} else if t.Track != "" {
 			t.Track = ""
-		} else {
+		} else if t.Road != "" {
 			t.Road = ""
+		} else if t.Surface != "" {
+			t.Surface = ""
 		}
-		w.Money -= 5
+		w.Money -= demolishCost
+		if emergency {
+			return success("Emergency demolition ($0 while in debt). Underground utility layers are retained.")
+		}
 		return success("Removed. Underground utility layers are retained.")
 	}
 	if t.Terrain == "water" && def.Kind != "road" && def.Kind != "track" {
@@ -250,7 +403,7 @@ func Build(w *World, x, y int, kind string) Result {
 	}
 	switch def.Kind {
 	case "road":
-		if t.Building != "" {
+		if t.Building != "" || t.PartOf > 0 {
 			return failure("Clear the building first.")
 		}
 		if t.Road == Key(kind) {
@@ -262,19 +415,62 @@ func Build(w *World, x, y int, kind string) Result {
 		if t.Track == "tram" && kind == "highway" {
 			return failure("Expressways cannot contain tram tracks.")
 		}
+		if gradeTooSteepForNetwork(w, x, y, kind) {
+			return failure("Slope too steep (>1 level) for road grade. Flatten or smooth terrain first.")
+		}
 	case "track":
 		if t.Track != "" {
 			return failure("Track already occupies this tile.")
 		}
 		if kind == "tram" && !Front(t.Road) {
-			return failure("Street tram needs an existing local road or bike avenue.")
+			return failure("Street tram needs an existing local road, bike avenue or bus lane.")
 		}
-		if kind != "metro" && kind != "tram" && (t.Building != "" || t.Road != "") {
+		if kind != "metro" && kind != "tram" && (t.Building != "" || t.PartOf > 0 || t.Road != "") {
 			return failure("Rail/LRT need a reserved corridor.")
 		}
+		if gradeTooSteepForNetwork(w, x, y, kind) {
+			return failure("Slope too steep (>1 level) for railway/LRT grade. Flatten or smooth terrain first.")
+		}
 	default:
-		if t.Road != "" || t.Building != "" || (t.Track != "" && t.Track != "metro") {
-			return failure("Tile is occupied.")
+		fw, fh := ToolFootprint(kind)
+		if x+fw > Size || y+fh > Size {
+			return failure("Building footprint extends beyond the map edge.")
+		}
+		baseElev := TileElevation(w.Tiles[idx])
+		for dy := 0; dy < fh; dy++ {
+			for dx := 0; dx < fw; dx++ {
+				ci := (y+dy)*Size + (x + dx)
+				ct := w.Tiles[ci]
+				if ct.Terrain == "water" {
+					return failure("Building footprint requires dry land.")
+				}
+				if ct.Road != "" || ct.Building != "" || ct.PartOf > 0 || (ct.Track != "" && ct.Track != "metro") {
+					return failure("Tile is occupied.")
+				}
+				if absInt(TileElevation(ct)-baseElev) > 0 {
+					return failure("Multi-cell building needs level terrain. Flatten the footprint first.")
+				}
+				if maxSlopeAt(w, ci) > 1 {
+					return failure("Slope too steep (>1 level) for building foundation. Flatten or smooth terrain first.")
+				}
+			}
+		}
+		// Upfront waterfront validation so players aren't charged for placing ferry terminals/marinas/ports on dry land or decorative ponds!
+		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" {
+			hasWater := false
+			for dy := 0; dy < fh && !hasWater; dy++ {
+				for dx := 0; dx < fw && !hasWater; dx++ {
+					for _, nb := range Adjacent((y+dy)*Size + (x + dx)) {
+						if w.Tiles[nb].Terrain == "water" {
+							hasWater = true
+							break
+						}
+					}
+				}
+			}
+			if !hasWater {
+				return failure(def.Name + " must be placed adjacent to a navigable river or canal (not an inland pond).")
+			}
 		}
 	}
 	if w.Money < def.Cost {
@@ -284,13 +480,29 @@ func Build(w *World, x, y int, kind string) Result {
 	switch def.Kind {
 	case "road":
 		t.Road = Key(kind)
+		t.Surface = ""
 		if kind != "highway" {
 			BundleRoad(t)
 		}
 	case "track":
 		t.Track = Key(kind)
+		if kind != "metro" {
+			t.Surface = ""
+		}
 	default:
+		fw, fh := ToolFootprint(kind)
 		t.Building = Key(kind)
+		t.Surface = ""
+		for dy := 0; dy < fh; dy++ {
+			for dx := 0; dx < fw; dx++ {
+				if dx == 0 && dy == 0 {
+					continue
+				}
+				ci := (y+dy)*Size + (x + dx)
+				w.Tiles[ci].PartOf = idx + 1
+				w.Tiles[ci].Surface = ""
+			}
+		}
 	}
 	return success(def.Name + " built.")
 }
@@ -301,6 +513,7 @@ type RoadGroup struct {
 	Jobs      int   `json:"jobs"`
 	Park      bool  `json:"park"`
 	Clinic    bool  `json:"clinic"`
+	BusDepot  bool  `json:"busDepot,omitempty"`
 	External  bool  `json:"external"`
 }
 type Status struct {
@@ -309,20 +522,25 @@ type Status struct {
 	Active    bool   `json:"active"`
 	Reason    string `json:"reason"`
 	Track     bool   `json:"track,omitempty"`
+	WaterAdj  bool   `json:"waterAdj,omitempty"`
 	UtilityService
 }
 type Analysis struct {
-	Workforce  int             `json:"workforce"`
-	Groups     []RoadGroup     `json:"groups"`
-	Status     map[int]*Status `json:"status"`
-	Lines      []Line          `json:"lines"`
-	RoadLabels []int           `json:"roadLabels"`
-	Population int             `json:"population"`
-	Jobs       int             `json:"jobs"`
-	External   bool            `json:"external"`
-	Active     int             `json:"active"`
-	Utilities  UtilityAnalysis `json:"utilities"`
-	Transfer   TransferPreview `json:"transfer"`
+	Workforce  int                `json:"workforce"`
+	Groups     []RoadGroup        `json:"groups"`
+	Status     map[int]*Status    `json:"status"`
+	Lines      []Line             `json:"lines"`
+	RoadLabels []int              `json:"roadLabels"`
+	Population int                `json:"population"`
+	Jobs       int                `json:"jobs"`
+	External   bool               `json:"external"`
+	Active     int                `json:"active"`
+	Utilities  UtilityAnalysis    `json:"utilities"`
+	Transfer   TransferPreview    `json:"transfer"`
+	Pollution  *PollutionAnalysis `json:"pollution,omitempty"`
+	Labor      *LaborReport       `json:"labor,omitempty"`
+	Tourism    *TourismAnalysis   `json:"tourism,omitempty"`
+	Space      *SpaceAnalysis     `json:"space,omitempty"`
 }
 type TransferPreview struct {
 	FoodReserve    int `json:"foodReserve"`
@@ -331,25 +549,37 @@ type TransferPreview struct {
 	CostPerUnit    int `json:"costPerUnit"`
 }
 
-func Components(w *World, predicate func(Tile) bool) ([]int, [][]int) {
+func Components(w *World, predicate func(*Tile) bool) ([]int, [][]int) {
 	labels := make([]int, Count)
 	for i := range labels {
 		labels[i] = -1
 	}
 	groups := [][]int{}
-	for i, t := range w.Tiles {
-		if labels[i] >= 0 || !predicate(t) {
+	for i := range w.Tiles {
+		if labels[i] >= 0 || !predicate(&w.Tiles[i]) {
 			continue
 		}
 		id := len(groups)
 		queue := []int{i}
 		labels[i] = id
 		for q := 0; q < len(queue); q++ {
-			for _, j := range Adjacent(queue[q]) {
-				if labels[j] < 0 && predicate(w.Tiles[j]) {
-					labels[j] = id
-					queue = append(queue, j)
-				}
+			cur := queue[q]
+			x, y := cur%Size, cur/Size
+			if x > 0 && labels[cur-1] < 0 && predicate(&w.Tiles[cur-1]) {
+				labels[cur-1] = id
+				queue = append(queue, cur-1)
+			}
+			if x < Size-1 && labels[cur+1] < 0 && predicate(&w.Tiles[cur+1]) {
+				labels[cur+1] = id
+				queue = append(queue, cur+1)
+			}
+			if y > 0 && labels[cur-Size] < 0 && predicate(&w.Tiles[cur-Size]) {
+				labels[cur-Size] = id
+				queue = append(queue, cur-Size)
+			}
+			if y < Size-1 && labels[cur+Size] < 0 && predicate(&w.Tiles[cur+Size]) {
+				labels[cur+Size] = id
+				queue = append(queue, cur+Size)
 			}
 		}
 		groups = append(groups, queue)
@@ -357,7 +587,13 @@ func Components(w *World, predicate func(Tile) bool) ([]int, [][]int) {
 	return labels, groups
 }
 func Analyze(w *World) *Analysis {
-	labels, groups := Components(w, func(t Tile) bool { return IsRoad(t.Road) })
+	return analyzeInternal(w, true)
+}
+
+func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
+	labels, groups := Components(w, func(t *Tile) bool { return IsRoad(t.Road) })
+	var waterLabels []int
+	var waterExt []bool
 	a := &Analysis{Status: map[int]*Status{}, RoadLabels: labels, Lines: []Line{}, Groups: make([]RoadGroup, len(groups)), Population: Population(w)}
 	for id, cells := range groups {
 		g := &a.Groups[id]
@@ -370,15 +606,30 @@ func Analyze(w *World) *Analysis {
 			}
 		}
 	}
-	for i, t := range w.Tiles {
+	hasWaterBuildings := false
+	hasBusStops := false
+	hasTrackMode := map[Key]bool{}
+	hasStationMode := map[string]bool{}
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		if t.Track != "" {
+			hasTrackMode[t.Track] = true
+		}
 		if t.Building == "home" {
 			a.Workforce += (t.Pop + 1) / 2
 		}
 		if t.Building == "" {
 			continue
 		}
+		if t.Building == "ferryTerminal" || t.Building == "marina" || t.Building == "cargoPort" {
+			hasWaterBuildings = true
+		} else if t.Building == "busStop" {
+			hasBusStops = true
+		} else if m := catalog.Tools[string(t.Building)].Mode; m != "" {
+			hasStationMode[m] = true
+		}
 		component := -1
-		for _, j := range Adjacent(i) {
+		for _, j := range BuildingAdjacent(w, i) {
 			if Front(w.Tiles[j].Road) {
 				component = labels[j]
 				break
@@ -388,6 +639,9 @@ func Analyze(w *World) *Analysis {
 		if component >= 0 {
 			a.Groups[component].Buildings = append(a.Groups[component].Buildings, i)
 		}
+	}
+	if hasWaterBuildings {
+		waterLabels, waterExt = WaterComponents(w)
 	}
 	a.Utilities = AnalyzeUtilities(w, a.Status)
 	for i := range w.Tiles {
@@ -409,9 +663,20 @@ func Analyze(w *World) *Analysis {
 		default:
 			st.Reason = "Operational"
 		}
+		kind := string(w.Tiles[i].Building)
+		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" {
+			wComp, wExt := adjacentWaterComponent(w, waterLabels, waterExt, i)
+			st.WaterAdj = wComp >= 0
+			if st.Active && wComp < 0 {
+				st.Active = false
+				st.Reason = "Needs adjacent navigable river or canal"
+			} else if st.Active && kind == "cargoPort" && !wExt {
+				st.Active = false
+				st.Reason = "Cargo port needs navigable water connected to the map edge"
+			}
+		}
 		if st.Active {
 			g := &a.Groups[st.Component]
-			kind := string(w.Tiles[i].Building)
 			g.Jobs += JobCount(w, kind)
 			if kind == "park" {
 				g.Park = true
@@ -419,23 +684,40 @@ func Analyze(w *World) *Analysis {
 			if kind == "clinic" {
 				g.Clinic = true
 			}
+			if kind == "busDepot" {
+				g.BusDepot = true
+			}
 			a.Jobs += JobCount(w, kind)
 		}
 	}
+
+	// Track-based rail modes (only scan modes that actually have stations or tracks!)
 	for _, mode := range []string{"rail", "metro", "lrt", "tram"} {
-		trackLabels, _ := Components(w, func(t Tile) bool { return t.Track == Key(mode) })
+		if !hasTrackMode[Key(mode)] && !hasStationMode[mode] {
+			continue
+		}
+		var trackLabels []int
+		if hasTrackMode[Key(mode)] {
+			trackLabels, _ = Components(w, func(t *Tile) bool { return t.Track == Key(mode) })
+		}
 		routes := map[int][]int{}
-		for i, t := range w.Tiles {
-			st, ok := a.Status[i]
-			if !ok || catalog.Tools[string(t.Building)].Mode != mode {
+		for i := range w.Tiles {
+			b := w.Tiles[i].Building
+			if b == "" {
 				continue
 			}
-			candidates := append([]int{i}, Adjacent(i)...)
+			st, ok := a.Status[i]
+			if !ok || catalog.Tools[string(b)].Mode != mode {
+				continue
+			}
 			id := -1
-			for _, j := range candidates {
-				if w.Tiles[j].Track == Key(mode) {
-					id = trackLabels[j]
-					break
+			if trackLabels != nil {
+				candidates := append([]int{i}, Adjacent(i)...)
+				for _, j := range candidates {
+					if w.Tiles[j].Track == Key(mode) {
+						id = trackLabels[j]
+						break
+					}
 				}
 			}
 			st.Track = id >= 0
@@ -471,6 +753,93 @@ func Analyze(w *World) *Analysis {
 			}
 		}
 	}
+
+	// Road-based Bus / BRT lines (skip scan if no bus stops exist!)
+	if hasBusStops {
+		busRoutes := map[int][]int{}
+		for i := range w.Tiles {
+			if w.Tiles[i].Building != "busStop" {
+				continue
+			}
+			st := a.Status[i]
+			if st == nil || !st.Active {
+				continue
+			}
+			if !a.Groups[st.Component].BusDepot {
+				st.Active = false
+				st.Reason = "Needs an active Bus depot on this connected road network"
+				continue
+			}
+			busRoutes[st.Component] = append(busRoutes[st.Component], i)
+		}
+		busCompIDs := make([]int, 0, len(busRoutes))
+		for id := range busRoutes {
+			busCompIDs = append(busCompIDs, id)
+		}
+		sort.Ints(busCompIDs)
+		validBusStops := map[int]bool{}
+		for _, cid := range busCompIDs {
+			stops := busRoutes[cid]
+			if len(stops) >= 2 {
+				line := CompleteBusLine(w, stops)
+				if len(line.Legs) > 0 {
+					a.Lines = append(a.Lines, line)
+					for _, s := range stops {
+						validBusStops[s] = true
+					}
+				}
+			}
+		}
+		for i, st := range a.Status {
+			if st.Active && w.Tiles[i].Building == "busStop" && !validBusStops[i] {
+				st.Active = false
+				st.Reason = "Needs a second serviced Bus stop on the same road network"
+			}
+		}
+	}
+
+	// Navigable-water Ferry lines (two+ ferry terminals on same water component!)
+	if hasWaterBuildings {
+		ferryRoutes := map[int][]int{}
+		for i := range w.Tiles {
+			if w.Tiles[i].Building != "ferryTerminal" {
+				continue
+			}
+			st := a.Status[i]
+			if st == nil || !st.Active {
+				continue
+			}
+			wComp, _ := adjacentWaterComponent(w, waterLabels, waterExt, i)
+			if wComp >= 0 {
+				ferryRoutes[wComp] = append(ferryRoutes[wComp], i)
+			}
+		}
+		ferryCompIDs := make([]int, 0, len(ferryRoutes))
+		for id := range ferryRoutes {
+			ferryCompIDs = append(ferryCompIDs, id)
+		}
+		sort.Ints(ferryCompIDs)
+		validFerries := map[int]bool{}
+		for _, wid := range ferryCompIDs {
+			terminals := ferryRoutes[wid]
+			if len(terminals) >= 2 {
+				line := CompleteFerryLine(w, terminals)
+				if len(line.Legs) > 0 {
+					a.Lines = append(a.Lines, line)
+					for _, s := range terminals {
+						validFerries[s] = true
+					}
+				}
+			}
+		}
+		for i, st := range a.Status {
+			if st.Active && w.Tiles[i].Building == "ferryTerminal" && !validFerries[i] {
+				st.Active = false
+				st.Reason = "Needs a second serviced Ferry terminal on the same waterway"
+			}
+		}
+	}
+
 	for _, st := range a.Status {
 		if st.Active {
 			a.Active++
@@ -478,5 +847,12 @@ func Analyze(w *World) *Analysis {
 	}
 	reserve := int(math.Ceil(float64(a.Population) * .12 * 3))
 	a.Transfer = TransferPreview{reserve, maxInt(0, int(math.Floor(w.Food))-reserve), maxInt(0, int(math.Floor(w.Goods))), 2}
+
+	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
+	a.Tourism = AnalyzeTourism(w, a)
+	a.Space = AnalyzeSpace(w, a)
+	if fullSnapshot {
+		a.Labor = AnalyzeLabor(w, a)
+	}
 	return a
 }

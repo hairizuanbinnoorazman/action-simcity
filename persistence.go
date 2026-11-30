@@ -10,6 +10,14 @@ import (
 	"strconv"
 )
 
+func isTrackKey(k Key) bool {
+	return k == "rail" || k == "metro" || k == "lrt" || k == "tram"
+}
+
+func isSurfaceKey(k Key) bool {
+	return k == "" || k == "trees" || k == "plaza" || k == "pond"
+}
+
 func LoadWorld(data []byte) (*World, error) {
 	var probe struct {
 		Format    string          `json:"format"`
@@ -94,7 +102,7 @@ func ValidateWorld(w *World) error {
 	if w.UtilityVersion != 0 && w.UtilityVersion != 1 {
 		return bad("utility version")
 	}
-	for _, n := range []float64{w.Money, w.Food, w.Goods, w.Research} {
+	for _, n := range []float64{w.Money, w.Food, w.Goods, w.Research, w.Resentment, w.TourismReputation} {
 		if !finite(n) || math.Abs(n) > 1e12 {
 			return bad("numeric value")
 		}
@@ -102,27 +110,76 @@ func ValidateWorld(w *World) error {
 	if w.Food < 0 || w.Goods < 0 || w.Month < 0 || w.Month > 100000000 || w.Research < 0 || w.Research > 100 || w.Funding < 0 || w.Funding > 500 || w.Tax < 5 || w.Tax > 20 {
 		return bad("city values")
 	}
+	if w.Resentment < 0 || w.Resentment > 100 || w.TourismReputation < 0 || w.TourismReputation > 100 || w.HighResentmentMonths < 0 {
+		return bad("social/tourism values")
+	}
+	if w.UnrestStage != "" && w.UnrestStage != "calm" && w.UnrestStage != "grievances" && w.UnrestStage != "protest" && w.UnrestStage != "strike" && w.UnrestStage != "riot" {
+		return bad("unrest stage")
+	}
+	expectedParts := map[int]int{}
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
 		if t.Terrain != "land" && t.Terrain != "water" {
 			return bad("terrain")
 		}
+		if t.Elevation < MinElevation || t.Elevation > MaxElevation {
+			return bad("elevation")
+		}
+		if t.Terrain == "land" && t.Elevation < 0 {
+			return bad("land elevation below zero")
+		}
+		if t.Terrain == "water" && t.Elevation > 0 {
+			return bad("water elevation above zero")
+		}
+		if !isSurfaceKey(t.Surface) {
+			return bad("surface")
+		}
+		if t.Surface != "" && (t.Terrain == "water" || t.Building != "" || t.PartOf > 0 || t.Road != "" || (t.Track != "" && t.Track != "metro")) {
+			return bad("surface on occupied/water tile")
+		}
+		if !finite(t.SoilPollution) || t.SoilPollution < 0 || t.SoilPollution > 100 {
+			return bad("soil pollution")
+		}
 		if t.Road != "" && !IsRoad(t.Road) {
 			return bad("road")
 		}
-		if t.Track != "" {
-			if _, ok := modes[string(t.Track)]; !ok {
-				return bad("track")
-			}
+		if t.Track != "" && !isTrackKey(t.Track) {
+			return bad("track")
 		}
 		if t.Building != "" {
 			tool, ok := catalog.Tools[string(t.Building)]
 			if !ok || tool.Kind != "" || t.Building == "inspect" || t.Building == "bulldoze" {
 				return bad("building")
 			}
+			fw, fh := ToolFootprint(string(t.Building))
+			if fw > 1 || fh > 1 {
+				ax, ay := i%Size, i/Size
+				if ax+fw > Size || ay+fh > Size {
+					return bad("building footprint out of bounds")
+				}
+				baseElev := TileElevation(*t)
+				for dy := 0; dy < fh; dy++ {
+					for dx := 0; dx < fw; dx++ {
+						if dx == 0 && dy == 0 {
+							continue
+						}
+						ci := (ay+dy)*Size + (ax + dx)
+						if expectedParts[ci] != 0 {
+							return bad("overlapping multi-cell building")
+						}
+						if TileElevation(w.Tiles[ci]) != baseElev {
+							return bad("uneven multi-cell footprint")
+						}
+						expectedParts[ci] = i + 1
+					}
+				}
+			}
 		}
-		if t.Building != "" && (t.Terrain == "water" || t.Road != "" || t.Track != "" && t.Track != "metro") {
+		if t.Building != "" && (t.Terrain == "water" || t.Road != "" || t.PartOf != 0 || t.Track != "" && t.Track != "metro") {
 			return bad("occupied building tile")
+		}
+		if t.PartOf > 0 && (t.Terrain == "water" || t.Road != "" || t.Building != "" || t.Pop != 0 || t.Track != "" && t.Track != "metro") {
+			return bad("occupied footprint tile")
 		}
 		if t.Track == "tram" && !Front(t.Road) {
 			return bad("tram road")
@@ -157,6 +214,11 @@ func ValidateWorld(w *World) error {
 			BundleRoad(t)
 		}
 	}
+	for i := range w.Tiles {
+		if w.Tiles[i].PartOf != expectedParts[i] {
+			return bad("multi-cell footprint mismatch")
+		}
+	}
 	w.UtilityVersion = 1
 	w.Population = Population(w)
 	if w.CivicBudget == nil {
@@ -166,6 +228,17 @@ func ValidateWorld(w *World) error {
 		value, ok := w.CivicBudget[kind]
 		if !ok || value < 0 || value > 150 {
 			return bad("civic funding")
+		}
+	}
+	if w.PolicyPrograms != nil {
+		for k, v := range w.PolicyPrograms {
+			maxVal := 300
+			if k == "cleanAir" {
+				maxVal = 200
+			}
+			if (k != "training" && k != "relief" && k != "cleanAir") || v < 0 || v > maxVal {
+				return bad("policy program")
+			}
 		}
 	}
 	if w.TransitConfig == nil {
@@ -185,7 +258,7 @@ func ValidateWorld(w *World) error {
 			return bad("neighbor ledger")
 		}
 	}
-	if len(w.Shipments) > 10000 || len(w.History) > 120 || len(w.Incidents) > 80 {
+	if len(w.Shipments) > 10000 || len(w.History) > 120 || len(w.Incidents) > 80 || len(w.ScheduledEvents) > 60 {
 		return bad("ledger size")
 	}
 	for _, s := range w.Shipments {
@@ -193,8 +266,47 @@ func ValidateWorld(w *World) error {
 			return bad("shipment")
 		}
 	}
+	for _, ev := range w.ScheduledEvents {
+		if !validScheduledEvent(ev) {
+			return bad("scheduled event")
+		}
+	}
+	if w.Space != nil {
+		sp := w.Space
+		if sp.UnlockedStage < 0 || sp.UnlockedStage >= len(spaceStages) || sp.AdoptedStage < 0 || sp.AdoptedStage > sp.UnlockedStage || !finite(sp.Research) || sp.Research < 0 || sp.Research > 100 || sp.Budget < 0 || sp.Budget > 1000 {
+			return bad("space state")
+		}
+		if sp.LaunchesTotal < 0 || sp.LaunchesSuccess < 0 || sp.LaunchesThisMonth < 0 || sp.Recoveries < 0 || sp.PayloadTotal < 0 || sp.PlayerWins < 0 || sp.RivalWins < 0 || sp.NextVehicleID < 0 || sp.NextContractID < 0 || !nonnegative(sp.TotalSpend, sp.TotalRevenue) {
+			return bad("space counters")
+		}
+		if len(sp.Vehicles) > 200 || len(sp.Contracts) > 200 {
+			return bad("space ledger size")
+		}
+		for _, v := range sp.Vehicles {
+			if v.ID < 1 || v.Stage < 1 || v.Stage >= len(spaceStages) || v.Flights < 0 || v.MaxFlights < 1 || v.Flights > v.MaxFlights || v.RefurbMonths < 0 || !nonnegative(v.BuildCost, v.TotalSpent) || len(v.Name) > 80 {
+				return bad("space vehicle")
+			}
+			if v.Status != "ready" && v.Status != "refurbishing" && v.Status != "retired" && v.Status != "lost" {
+				return bad("space vehicle status")
+			}
+		}
+		for _, c := range sp.Contracts {
+			if c.ID < 1 || c.PayloadUnits < 1 || !nonnegative(c.Payout, c.Penalty, c.MinReliability) || c.MinReliability > 1 || c.DeadlineMonth < 0 || len(c.Title) > 100 || len(c.Customer) > 100 || len(c.Winner) > 100 {
+				return bad("space contract")
+			}
+			if c.Status != "open" && c.Status != "accepted" && c.Status != "completed" && c.Status != "failed" && c.Status != "rival_won" {
+				return bad("space contract status")
+			}
+		}
+		if sp.Vehicles == nil {
+			sp.Vehicles = []SpaceVehicle{}
+		}
+		if sp.Contracts == nil {
+			sp.Contracts = []SpaceContract{}
+		}
+	}
 	for _, h := range w.History {
-		if h.Month < 0 || h.Population < 0 || !finite(h.Money) || !finite(h.Food) || !finite(h.Goods) {
+		if h.Month < 0 || h.Population < 0 || h.Tourists < 0 || !finite(h.Money) || !finite(h.Food) || !finite(h.Goods) || !finite(h.Resentment) || h.Resentment < 0 || h.Resentment > 100 || !finite(h.Pollution) || h.Pollution < 0 || h.Pollution > 100 {
 			return bad("history")
 		}
 	}
@@ -217,6 +329,12 @@ func ValidateWorld(w *World) error {
 	}
 	return nil
 }
+func validScheduledEvent(ev ScheduledEvent) bool {
+	if !validTile(ev.VenueTile) || (ev.VenueType != "expo" && ev.VenueType != "concert") || ev.Month < 0 || !nonnegative(ev.BookingCost, ev.Revenue) || ev.Attendees < 0 || len(ev.Title) > 120 {
+		return false
+	}
+	return ev.Status == "scheduled" || ev.Status == "completed" || ev.Status == "cancelled"
+}
 func validTile(i int) bool { return i >= 0 && i < Count }
 func validIncident(i Incident) bool {
 	if !validTile(i.I) || i.Month < 0 || !finite(i.Loss) || i.Loss < 0 {
@@ -235,13 +353,30 @@ func nonnegative(values ...float64) bool {
 	}
 	return true
 }
+func validPollutionMetric(m PollutionMetric) bool {
+	if !nonnegative(m.CityAverage, m.WorstHotspot, float64(m.AffectedResidents)) || m.CityAverage > 100 || m.WorstHotspot > 100 {
+		return false
+	}
+	if m.WorstTile != -1 && !validTile(m.WorstTile) {
+		return false
+	}
+	if len(m.Sources) > 40 {
+		return false
+	}
+	for k, v := range m.Sources {
+		if len(k) > 80 || !nonnegative(v) {
+			return false
+		}
+	}
+	return true
+}
 func validateReports(w *World) error {
 	bad := errors.New("invalid report data")
 	l := w.Last
 	if !validMigration(l.Migration) {
 		return bad
 	}
-	if !finite(l.Income) || !finite(l.Expense) || !finite(l.FoodDelta) || !finite(l.GoodsDelta) {
+	if !finite(l.Income) || !finite(l.Expense) || !finite(l.FoodDelta) || !finite(l.GoodsDelta) || !nonnegative(l.FoodProduction, l.FoodConsumption, l.GoodsProduction, l.GoodsConsumption) {
 		return bad
 	}
 	if r := l.Transport; r != nil {
@@ -331,6 +466,71 @@ func validateReports(w *World) error {
 		}
 		if r.Incidents == nil {
 			r.Incidents = []Incident{}
+		}
+	}
+	if r := l.Pollution; r != nil {
+		if !validPollutionMetric(r.Air) || !validPollutionMetric(r.Water) || !validPollutionMetric(r.Soil) || !validPollutionMetric(r.Noise) || !nonnegative(r.Carbon.MonthlyEmissions, r.Carbon.PerCapita) || len(r.Carbon.Sources) > 40 || len(r.Label) > 160 {
+			return bad
+		}
+		for k, v := range r.Carbon.Sources {
+			if len(k) > 80 || !nonnegative(v) {
+				return bad
+			}
+		}
+	}
+	if r := l.Labor; r != nil {
+		if !nonnegative(float64(r.TotalPopulation), float64(r.WorkingAge), float64(r.LaborForce), float64(r.NotInLaborForce), float64(r.Students), float64(r.Retired), float64(r.Employed), float64(r.UnemployedSeeking), r.UnemploymentRate, r.ParticipationRate, float64(r.TotalPositions), float64(r.TotalVacancies), float64(r.SkillShortage), r.Resentment) || !finite(r.ResentmentDelta) || r.Resentment > 100 || len(r.Sectors) > 32 || len(r.Grievances) > 32 {
+			return bad
+		}
+		for _, s := range r.Sectors {
+			if len(s.Sector) > 40 || len(s.Label) > 80 || !nonnegative(float64(s.Positions), float64(s.Employed), float64(s.Vacancies), float64(s.SkillMismatch), s.ShareOfEmployed, s.ShareOfPopulation) {
+				return bad
+			}
+		}
+		for _, g := range r.Grievances {
+			if len(g.Cause) > 80 || len(g.Detail) > 200 || !nonnegative(g.Contribution, float64(g.AffectedResidents)) {
+				return bad
+			}
+		}
+		if r.ActiveEvent != nil {
+			ev := r.ActiveEvent
+			if (ev.Location != -1 && !validTile(ev.Location)) || ev.Participants < 0 || !nonnegative(ev.DamageCost) || len(ev.Demand) > 120 || len(ev.Causes) > 10 {
+				return bad
+			}
+		}
+		if r.Sectors == nil {
+			r.Sectors = []SectorEmployment{}
+		}
+		if r.Grievances == nil {
+			r.Grievances = []Grievance{}
+		}
+	}
+	if r := l.Tourism; r != nil {
+		if !nonnegative(float64(r.Tourists), float64(r.OvernightGuests), float64(r.HotelCapacity), float64(r.DayTrippers), float64(r.BusinessVisitors), float64(r.EventAttendees), float64(r.PremiumVisitors), float64(r.DeniedAccess), float64(r.DepartureSurge), r.Revenue, r.OperatingCost, r.BookingSpend, r.MallGoodsSold, r.MallRedirectedShops, r.Reputation) || r.Reputation > 100 || len(r.CompletedEvents) > 60 {
+			return bad
+		}
+		for _, ev := range r.CompletedEvents {
+			if !validScheduledEvent(ev) {
+				return bad
+			}
+		}
+		if r.CompletedEvents == nil {
+			r.CompletedEvents = []ScheduledEvent{}
+		}
+	}
+	if r := l.Maritime; r != nil {
+		if !nonnegative(float64(r.FerryLines), float64(r.CargoPorts), float64(r.Marinas), r.CargoExported, r.CargoRevenue, float64(r.BottleneckedPort)) {
+			return bad
+		}
+	}
+	if r := l.Aviation; r != nil {
+		if !nonnegative(float64(r.PassengerAirports), float64(r.CargoAirfields), float64(r.PrivateJetPads), float64(r.RunwaySlots), float64(r.FlightsHandled), r.AirCargoExported, r.AviationRevenue) {
+			return bad
+		}
+	}
+	if r := l.Space; r != nil {
+		if !nonnegative(r.ResearchSpent, float64(r.LaunchesThisMonth), r.CostPerPayloadUnit, r.MarketShare) || r.MarketShare > 100 {
+			return bad
 		}
 	}
 	return nil

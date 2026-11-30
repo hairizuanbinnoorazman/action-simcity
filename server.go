@@ -36,6 +36,7 @@ type Snapshot struct {
 }
 type published struct {
 	json, gzip, world []byte
+	worldObj          *World
 	revision          uint64
 }
 type Placement struct {
@@ -60,6 +61,13 @@ type Command struct {
 	Paused           *bool           `json:"paused,omitempty"`
 	Speed            int             `json:"speed,omitempty"`
 	Data             json.RawMessage `json:"data,omitempty"`
+	X                int             `json:"x,omitempty"`
+	Y                int             `json:"y,omitempty"`
+	Radius           int             `json:"radius,omitempty"`
+	Tool             string          `json:"tool,omitempty"`
+	TargetElevation  int             `json:"targetElevation,omitempty"`
+	Tile             int             `json:"tile,omitempty"`
+	Action           string          `json:"action,omitempty"`
 }
 type Receipt struct {
 	ID       string `json:"id"`
@@ -183,7 +191,7 @@ func (e *Engine) publish() error {
 	if err = z.Close(); err != nil {
 		return err
 	}
-	e.view.Store(&published{raw, compressed.Bytes(), world, e.runtime.Revision})
+	e.view.Store(&published{raw, compressed.Bytes(), world, e.world, e.runtime.Revision})
 	return nil
 }
 func (e *Engine) loop() {
@@ -299,8 +307,36 @@ func (e *Engine) execute(cmd Command) commandReply {
 		} else if cmd.Field == "funding" && value >= 0 && value <= 500 {
 			next.Funding = value
 			result = success("Research funding updated.")
+		} else if (cmd.Field == "training" || cmd.Field == "relief") && value >= 0 && value <= 300 {
+			if next.PolicyPrograms == nil {
+				next.PolicyPrograms = map[string]int{}
+			}
+			next.PolicyPrograms[cmd.Field] = value
+			result = success("City program budget updated.")
+		} else if cmd.Field == "cleanAir" && value >= 0 && value <= 200 {
+			if next.PolicyPrograms == nil {
+				next.PolicyPrograms = map[string]int{}
+			}
+			next.PolicyPrograms[cmd.Field] = value
+			result = success("Environmental mitigation budget updated.")
 		} else {
-			result = failure("Only valid tax and research funding policies can be changed.")
+			result = failure("Only valid tax, research, environmental and civic program policies can be changed.")
+		}
+	case "terrain":
+		result = ApplyTerrain(next, cmd.X, cmd.Y, cmd.Radius, cmd.Tool, cmd.TargetElevation)
+	case "event":
+		result = ScheduleEvent(next, e.analysis, cmd.Tile)
+	case "cancel_event":
+		if !finite(cmd.Value) || cmd.Value != float64(int(cmd.Value)) {
+			result = failure("Event ID must be an integer.")
+		} else {
+			result = CancelEvent(next, int(cmd.Value))
+		}
+	case "space":
+		if !finite(cmd.Value) || cmd.Value != float64(int(cmd.Value)) {
+			result = failure("Space parameter must be an integer.")
+		} else {
+			result = SpaceCommand(next, e.analysis, cmd.Action, int(cmd.Value))
 		}
 	case "dispatch":
 		result = Redirect(next, e.analysis, cmd.To, cmd.Resource, cmd.Amount)
@@ -485,6 +521,42 @@ func (e *Engine) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "simulation": "go", "storage": "server", "instance": e.instance})
+	})
+	mux.HandleFunc("GET /api/terrain-preview", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		q := r.URL.Query()
+		x, errX := strconv.Atoi(q.Get("x"))
+		y, errY := strconv.Atoi(q.Get("y"))
+		radius := 0
+		if rs := q.Get("radius"); rs != "" {
+			var errR error
+			radius, errR = strconv.Atoi(rs)
+			if errR != nil {
+				http.Error(w, "Invalid radius", 400)
+				return
+			}
+		}
+		target := 0
+		if ts := q.Get("target"); ts != "" {
+			var errT error
+			target, errT = strconv.Atoi(ts)
+			if errT != nil {
+				http.Error(w, "Invalid target elevation", 400)
+				return
+			}
+		}
+		if errX != nil || errY != nil {
+			http.Error(w, "Invalid coordinates", 400)
+			return
+		}
+		tool := q.Get("tool")
+		pub := e.view.Load()
+		if pub == nil || pub.worldObj == nil {
+			http.Error(w, "State unavailable", 503)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PreviewTerrain(pub.worldObj, x, y, radius, tool, target))
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")

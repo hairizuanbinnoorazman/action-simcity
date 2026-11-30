@@ -37,3 +37,8 @@ All grievance, event, labor, damage and recovery state runs in the Go backend an
 - Closing a critical route can affect employment, trigger grievances and later unrest; restoring access changes both employment and recovery trends.
 - Sector totals reconcile with employed workers, and population/labor-force totals reconcile with their respective categories. No citizen is counted twice across exclusive categories.
 - Riot damage, fires, fiscal losses and reconstruction use existing city infrastructure/resource rules rather than separate free resources.
+
+## Implemented checkpoint — 2026-11-30
+
+- **Labor dashboard (`labor.go`):** Reconciles total population into working-age (labor force + not in labor force), students, and retired; reports employed, unemployed seeking work, explicit unemployment rate (`unemployed ÷ labor force`), participation rate, vacancies, skill-mismatch vacancies, and sector-by-sector employment reconciled strictly with actual allocated workers.
+- **Resentment & unrest escalation:** Tracks attributable grievances (Unemployment, Food shortage, Utility failure, High taxes, Severe pollution, Crime & safety), escalating through `calm → grievances → protest → strike → riot` with visible map markers, fiscal/fire impacts mitigated by policing, and Workforce Training + Targeted Citizen Relief policies alongside root-cause recovery. Detailed household wages, rent markets and transit-blockading strikes remain future expansion.

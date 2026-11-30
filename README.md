@@ -51,17 +51,20 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 
 | Implemented | Current limits |
 | --- | --- |
-| 128×128 square-grid map, river, minimap and navigation | Fixed terrain; landscaping, multi-cell footprints and production-scale map targets remain planned |
-| Local roads, bike avenues, expressways and automatic bridges | No lane-level traffic, ramps, grade separation, congestion or collisions |
-| Rail, metro, LRT, street trams; walk/bike/car/transit commutes, transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or cargo vehicles |
-| Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, contamination, fuel deliveries or full weather |
-| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Single-tile buildings, shared city inventories, simplified workforce and no household wage/affordability model |
+| 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
+| Local roads, bike avenues, dedicated Bus/BRT lanes, expressways and automatic bridges | No lane-level traffic physics, ramps, grade separation, congestion or collisions |
+| Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or road freight vehicles |
+| Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
+| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Shared city inventories, monthly cohorts and no household wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
-| Funded research and manufacturing productivity | One technology; rival R&D and market leadership remain planned |
-| Food/goods transfers with civilian reserves and delayed delivery | External recipients are counters; regional economies, diplomacy and warfare remain planned |
+| Separate Air, Water, persistent Soil and Noise pollution meters (citywide average + worst hotspots), separate Carbon accounting, map overlays and clean-air/remediation mitigation | Abstract 0–100 indexes rather than calibrated physical AQI/dB/chemical concentrations |
+| Reconciled labor/sector employment dashboard (working-age, labor force, not-in-labor-force, students, retired, vacancies, skill mismatch), resentment index with named causes, protest → strike → riot escalation and training/relief policies | Aggregate demographic ratios and deterministic unrest thresholds rather than individual citizen agents |
+| Tourism & venues: Hotels, 2×2 Large malls (with local shop competition), Expo centres, Concert halls, Designer landmarks (diminishing returns), scheduled/cancellable events, arrival/departure surges and reputation | Monthly event calendar and aggregate visitor cohorts rather than individual tourist itineraries |
+| Maritime (ferries, marinas, 2×2 cargo ports), Aviation (2×2 passenger/cargo airports, private jet terminals) and 5-stage Space sector (Space R&D campus, Launch complex, Recovery & refurb pad, expendable → mature reusable rockets, booster lifecycle, regional contracts & AI rivals) | Abstract regional rivals (Harbor Orbital / Highland Launch) and deterministic launch/recovery rolls; no intercity cruise ships yet |
+| Food/goods transfers with civilian reserves and delayed delivery | External recipients are counters; full regional diplomacy and optional strategic warfare remain planned |
 | Native Go authority, validated API, shared state, durable saves/checkpoints and legacy import | Local Linux server, one shared city; no accounts, public hosting, per-player permissions or world partitioning |
 
-The following explicitly requested systems are **specified but not yet implemented**: buses/BRT; ferries/passenger ships, cargo ports and marinas; passenger/cargo airports and private jets; research/investment-driven reusable rockets and a space industry; expos, large malls, concert halls and designer landmarks with tourists; separate pollution meters/overlays; fuller labor/sector employment, resentment and riots; landscaping/terrain tools. Their dependencies and acceptance criteria are in [the feature folder](features/README.md). This is an evolving prototype, not a complete SimCity-scale release.
+All explicitly requested city-building, transport, pollution, labor/unrest, tourism/venues, landscaping, maritime, aviation, and reusable space-launch systems now have playable Go-authoritative implementations and verification coverage. Longer-term expansion items (lane-level traffic, rail signal blocks, intercity cruise terminals, full multi-city diplomacy/warfare, production-scale map streaming, and authenticated multiplayer) remain documented in [the feature folder](features/README.md).
 
 ## Mechanics currently modeled
 
@@ -106,10 +109,11 @@ See [verification evidence](reports/verification.md) and the [fresh Go-backend p
 
 ## Source
 
-- `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`: native simulation.
-- `server.go`, `persistence.go`, `store_lock.go`, `main.go`: authoritative API/clock and durable Linux storage.
+- `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`, `migration.go`: core native simulation.
+- `pollution.go`, `labor.go`, `tourism.go`, `airseaspace.go`, `landscaping.go`: pollution meters/overlays, labor/resentment/unrest, tourism/venues/events, maritime/aviation/space sector, and terrain grading/landscaping.
+- `server.go`, `persistence.go`, `store_lock.go`, `assets.go`, `benchmark.go`, `main.go`: authoritative API/clock, durable Linux storage, embedded assets and benchmarks.
 - `game/app.mjs`, `game/style.css`, `index.html`: renderer and command client; `game/catalog.json`: server-provided tool metadata.
-- `*_test.go`, `testdata/`: native API/mechanics and parity checks; `tests/`: browser QA and test-only reference.
+- `*_test.go`, `testdata/`: native API/mechanics, feature acceptance and parity checks; `tests/`: browser QA and test-only reference.
 - `features/`, `reports/`: design, sources, acceptance gates and actual evidence.
 
 ## License

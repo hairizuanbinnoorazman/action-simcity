@@ -6,20 +6,24 @@ import (
 )
 
 func Step(w *World) *Analysis {
-	a := Analyze(w)
+	a := analyzeInternal(w, false)
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
 	commercial, labs := 0, 0
-	for i, t := range w.Tiles {
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
 		if t.Road != "" {
 			upkeep += catalog.Tools[string(t.Road)].Upkeep
 		}
 		if t.Track != "" {
 			upkeep += catalog.Tools[string(t.Track)].Upkeep
 		}
+		if t.Surface != "" {
+			upkeep += catalog.Tools[string(t.Surface)].Upkeep
+		}
 		for _, field := range utilityFields {
-			if UtilityLevel(t, field) > 0 {
+			if UtilityLevel(*t, field) > 0 {
 				upkeep += catalog.Tools[field].Upkeep
 			}
 		}
@@ -77,15 +81,32 @@ func Step(w *World) *Analysis {
 			}
 			st := a.Status[i]
 			support := growthAccess[i]
-			if st.Active && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
+			severePoll := false
+			if a.Pollution != nil && a.Pollution.homeMax != nil {
+				maxE := float64(a.Pollution.homeMax[i])
+				if g.Clinic {
+					maxE *= 0.85
+				}
+				severePoll = maxE >= 75
+			}
+			inRiot := w.UnrestStage == "riot"
+			if st.Active && !severePoll && !inRiot && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
 				growth := minInt(4, minInt(capacity-t.Pop, minInt(support-t.Pop, maxInt(0, int(math.Floor(w.Food/.12))-projected))))
 				t.Pop += growth
 				RecordArrival(movement, i, growth)
 				projected += growth
-			} else if !st.Active || w.Food < 1 || w.Tax > 18 || t.Pop > support {
+			} else if !st.Active || severePoll || inRiot || w.Food < 1 || w.Tax > 18 || t.Pop > support {
 				leaving := minInt(2, t.Pop)
 				t.Pop -= leaving
-				RecordDeparture(movement, i, leaving, departureCause(st, w))
+				cause := departureCause(st, w)
+				if st.Active && w.Food >= 1 && w.Tax <= 18 && t.Pop+leaving <= support {
+					if inRiot {
+						cause = "Civil unrest"
+					} else if severePoll {
+						cause = "Severe pollution"
+					}
+				}
+				RecordDeparture(movement, i, leaving, cause)
 				projected -= leaving
 			}
 		}
@@ -94,7 +115,8 @@ func Step(w *World) *Analysis {
 	foodNeed := float64(population) * .12
 	served := math.Min(w.Food, foodNeed)
 	w.Food -= served
-	if served < foodNeed {
+	foodShortage := served < foodNeed
+	if foodShortage {
 		for i := range w.Tiles {
 			if w.Tiles[i].Pop > 0 {
 				old := w.Tiles[i].Pop
@@ -108,9 +130,9 @@ func Step(w *World) *Analysis {
 	w.Goods -= sold
 	transport, _ := PlanTransport(w, a, false)
 	firePopulation := map[int]int{}
-	for i, t := range w.Tiles {
-		if t.Fire > 0 {
-			firePopulation[i] = t.Pop
+	for i := range w.Tiles {
+		if w.Tiles[i].Fire > 0 {
+			firePopulation[i] = w.Tiles[i].Pop
 		}
 	}
 	civic := StepCivics(w, a, transport, w.Month+1)
@@ -120,10 +142,25 @@ func Step(w *World) *Analysis {
 		}
 	}
 
+	pollution := StepPollution(w, a, transport)
+	labor, laborAndProgramCost := StepLaborAndUnrest(w, a, transport, civic, pollution, foodShortage)
+	tourism, tourismNet, mallRedirected := StepTourism(w, a, transport, civic, pollution, sold*8)
+	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport)
+
 	population = Population(w)
-	upkeep += transport.OperatingCost + civic.CrimeLoss
-	income := float64(population*w.Tax)*.32 + sold*8 + goodsProduction*2 + transport.Fares
-	funding := math.Min(float64(w.Funding), math.Max(0, w.Money+income-upkeep))
+	upkeep += transport.OperatingCost + civic.CrimeLoss + laborAndProgramCost
+	if tourismNet < 0 {
+		upkeep += -tourismNet
+	}
+	income := float64(population*w.Tax)*.32 + sold*8 + goodsProduction*2 + transport.Fares + airSeaRev - mallRedirected
+	if tourismNet > 0 {
+		income += tourismNet
+	}
+	if income < 0 {
+		income = 0
+	}
+	availableForResearch := math.Max(0, w.Money+income-upkeep)
+	funding := math.Min(float64(w.Funding), availableForResearch)
 	wasTech := w.Tech
 	if labs > 0 && population >= 24 && !w.Tech {
 		w.Research = math.Min(100, w.Research+funding/50*float64(minInt(labs, 3))*(1+civic.MeanEducation/200))
@@ -136,6 +173,9 @@ func Step(w *World) *Analysis {
 	if labs > 0 && population >= 24 && w.Research > 0 && !wasTech {
 		researchExpense = funding
 	}
+	spaceRep, spaceSpend := StepSpace(w, a, civic, math.Max(0, availableForResearch-researchExpense))
+	upkeep += spaceSpend
+
 	w.Money = math.Floor((w.Money+income-upkeep-researchExpense)*100+.5) / 100
 	w.Month++
 	w.Population = population
@@ -147,10 +187,47 @@ func Step(w *World) *Analysis {
 			w.Neighbors[s.To] += s.Amount
 		}
 	}
+	totalGoodsConsumed := sold
+	if tourism != nil {
+		totalGoodsConsumed += tourism.MallGoodsSold
+	}
+	if maritime != nil {
+		totalGoodsConsumed += maritime.CargoExported
+	}
+	if aviation != nil {
+		totalGoodsConsumed += aviation.AirCargoExported
+	}
 	report := a.Utilities.Report
-	w.Last = Last{Migration: movement, Income: income, Expense: upkeep + researchExpense, FoodDelta: w.Food - beforeFood, GoodsDelta: w.Goods - beforeGoods, FoodProduction: foodProduction, FoodConsumption: served, GoodsProduction: goodsProduction, GoodsConsumption: sold, Transport: transport, Civic: civic, Utilities: &report}
+	w.Last = Last{
+		Migration:        movement,
+		Income:           income,
+		Expense:          upkeep + researchExpense,
+		FoodDelta:        w.Food - beforeFood,
+		GoodsDelta:       w.Goods - beforeGoods,
+		FoodProduction:   foodProduction,
+		FoodConsumption:  served,
+		GoodsProduction:  goodsProduction,
+		GoodsConsumption: round1(totalGoodsConsumed),
+		Transport:        transport,
+		Civic:            civic,
+		Utilities:        &report,
+		Pollution:        pollution,
+		Labor:            labor,
+		Tourism:          tourism,
+		Maritime:         maritime,
+		Aviation:         aviation,
+		Space:            spaceRep,
+	}
 	AdvanceStorage(w, a.Utilities)
-	w.History = append(w.History, History{w.Month, population, w.Money, w.Food, w.Goods})
+	avgPoll := 0.0
+	if pollution != nil {
+		avgPoll = round1((pollution.Air.CityAverage + pollution.Water.CityAverage + pollution.Soil.CityAverage + pollution.Noise.CityAverage) / 4)
+	}
+	tourists := 0
+	if tourism != nil {
+		tourists = tourism.Tourists
+	}
+	w.History = append(w.History, History{w.Month, population, w.Money, w.Food, w.Goods, w.Resentment, avgPoll, tourists})
 	if len(w.History) > 120 {
 		w.History = w.History[len(w.History)-120:]
 	}
@@ -171,14 +248,14 @@ func Redirect(w *World, a *Analysis, to, resource string, amount float64) Result
 		}
 		for _, i := range g.Buildings {
 			kind := w.Tiles[i].Building
-			if a.Status[i].Active && (kind == "farm" || kind == "factory" || kind == "shop") {
+			if a.Status[i].Active && (kind == "farm" || kind == "factory" || kind == "shop" || kind == "cargoPort" || kind == "cargoAirport") {
 				access = true
 				break
 			}
 		}
 	}
 	if !access {
-		return failure("Connect a working producer/shop to the map edge with roads.")
+		return failure("Connect a working producer, shop or freight terminal to the map edge with roads.")
 	}
 	stock := w.Food
 	if resource == "goods" {

@@ -18,8 +18,6 @@ The user explicitly requested schools, police and fire departments as core city 
 
 City care has funding controls, historical enrollment/coverage/staffing, incident records and service feedback; the city guide includes civic milestones. Map overlays distinguish last-month school/safety coverage from live utility delivery. Staff is allocated proportionally from employed workers per road district, not simulated as named employees. There is one primary-school tier, and burglary/ignition rules are deterministic. Detailed aging, secondary/tertiary education, courts, prisons, medical dispatch and broader disasters remain planned.
 
-## Visitor destinations and pollution explicitly requested
+## Visitor destinations, pollution and labor checkpoint — 2026-11-30
 
-The user requested expo/convention centres, large malls, concert halls and designer buildings that bring tourists, plus a pollution meter. Separate air, water, soil and noise indicators, carbon accounting, hotspot overlays, trends, health/land-value effects and tourism interactions are part of the target. See [15](15-tourism-venues-and-environment.md) for operating models and acceptance criteria; these visitor/environment models are not yet implemented.
-
-The user also requested sector employment/labor meters, unemployment-driven resentment and riots with multiple causes. The fuller labor-force/demographic and unrest design is in [16](16-labor-and-stability.md); the current 50% workforce proxy and employment counters are not a completed version of that system.
+The user's requested visitor venues (Hotels, 2×2 Large malls, Expo centres, Concert halls, Designer landmarks), separate Air/Water/Soil/Noise pollution meters & overlays with distinct Carbon accounting, and reconciled labor/sector employment with resentment & protest → strike → riot escalation are now implemented in the Go backend (`pollution.go`, `labor.go`, `tourism.go`) and browser dashboards. See [15](15-tourism-venues-and-environment.md) and [16](16-labor-and-stability.md) for implemented checkpoints and remaining deep-simulation limits.

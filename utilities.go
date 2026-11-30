@@ -88,6 +88,38 @@ func UtilityDemand(t Tile) (float64, float64) {
 		return 1.5, .5
 	case "fire":
 		return 2, 1.5
+	case "busStop":
+		return .5, .1
+	case "busDepot":
+		return 2.5, 1.0
+	case "hotel":
+		return 2.5, 2.0
+	case "mall":
+		return 5.0, 2.5
+	case "expo":
+		return 6.0, 3.0
+	case "concert":
+		return 5.5, 2.0
+	case "landmark":
+		return 3.0, 1.0
+	case "ferryTerminal":
+		return 1.5, .5
+	case "marina":
+		return 2.0, 1.0
+	case "cargoPort":
+		return 5.0, 2.0
+	case "airport":
+		return 7.0, 3.0
+	case "cargoAirport":
+		return 5.5, 2.0
+	case "privateJet":
+		return 3.5, 1.0
+	case "spaceCampus":
+		return 6.0, 2.5
+	case "launchComplex":
+		return 8.0, 4.0
+	case "recoveryPad":
+		return 5.0, 2.0
 	}
 	return 0, 0
 }
@@ -267,8 +299,9 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		inputs[i] = -1
 	}
 	conduits, sources, receivers := map[int]int{}, map[int]int{}, map[int]int{}
-	for i, t := range w.Tiles {
-		level := UtilityLevel(t, field)
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		level := UtilityLevel(*t, field)
 		if level == 0 {
 			continue
 		}
@@ -286,14 +319,35 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 			}
 		}
 	}
-	connections := func(i int) []int {
-		r := []int{}
-		for _, j := range append([]int{i}, Adjacent(i)...) {
-			if inputs[j] >= 0 {
-				r = append(r, j)
+	connectNode := func(i int, addEdge func(j int)) {
+		b := w.Tiles[i].Building
+		fw, fh := ToolFootprint(string(b))
+		if fw == 1 && fh == 1 {
+			if inputs[i] >= 0 {
+				addEdge(i)
+			}
+			x, y := i%Size, i/Size
+			if x > 0 && inputs[i-1] >= 0 {
+				addEdge(i - 1)
+			}
+			if x < Size-1 && inputs[i+1] >= 0 {
+				addEdge(i + 1)
+			}
+			if y > 0 && inputs[i-Size] >= 0 {
+				addEdge(i - Size)
+			}
+			if y < Size-1 && inputs[i+Size] >= 0 {
+				addEdge(i + Size)
+			}
+			return
+		}
+		seen := map[int]bool{}
+		for _, j := range append(FootprintCells(w, i), BuildingAdjacent(w, i)...) {
+			if inputs[j] >= 0 && !seen[j] {
+				seen[j] = true
+				addEdge(j)
 			}
 		}
-		return r
 	}
 	for _, p := range producers {
 		if p.amount <= 1e-8 {
@@ -305,9 +359,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 			capacity = 0
 		}
 		sources[p.i] = f.edge(source, node, capacity)
-		for _, j := range connections(p.i) {
-			f.edge(node, inputs[j], 1e9)
-		}
+		connectNode(p.i, func(j int) { f.edge(node, inputs[j], 1e9) })
 	}
 	sorted := []demand{}
 	for _, c := range consumers {
@@ -323,9 +375,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 	})
 	for _, c := range sorted {
 		node := f.node()
-		for _, j := range connections(c.i) {
-			f.edge(outputs[j], node, 1e9)
-		}
+		connectNode(c.i, func(j int) { f.edge(outputs[j], node, 1e9) })
 		receivers[c.i] = f.edge(node, sink, 0)
 	}
 	for start := 0; start < len(sorted); {
@@ -405,12 +455,13 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	consumers := []demand{}
 	generators := []supply{}
 	batteries, tanks := []store{}, []store{}
-	for i, t := range w.Tiles {
+	for i := range w.Tiles {
 		st := status[i]
 		if st == nil || !st.Road {
 			continue
 		}
-		p, _ := UtilityDemand(t)
+		t := &w.Tiles[i]
+		p, _ := UtilityDemand(*t)
 		consumers = append(consumers, demand{i, p, utilityPriority(t.Building)})
 		switch t.Building {
 		case "power":

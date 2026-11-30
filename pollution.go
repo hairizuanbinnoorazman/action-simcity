@@ -1,0 +1,588 @@
+package main
+
+import (
+	"math"
+)
+
+type PollutionMetric struct {
+	CityAverage       float64            `json:"cityAverage"`
+	WorstHotspot      float64            `json:"worstHotspot"`
+	WorstTile         int                `json:"worstTile"`
+	AffectedResidents int                `json:"affectedResidents"`
+	Sources           map[string]float64 `json:"sources"`
+}
+
+type CarbonReport struct {
+	MonthlyEmissions float64            `json:"monthlyEmissions"`
+	PerCapita        float64            `json:"perCapita"`
+	Sources          map[string]float64 `json:"sources"`
+}
+
+type TileExposure struct {
+	Air         float64  `json:"air"`
+	Water       float64  `json:"water"`
+	Soil        float64  `json:"soil"`
+	Noise       float64  `json:"noise"`
+	Causes      []string `json:"causes,omitempty"`
+	RecoveryEst int      `json:"recoveryMonths,omitempty"`
+	SoilRising  bool     `json:"soilRising,omitempty"`
+}
+
+type PollutionReport struct {
+	Air    PollutionMetric `json:"air"`
+	Water  PollutionMetric `json:"water"`
+	Soil   PollutionMetric `json:"soil"`
+	Noise  PollutionMetric `json:"noise"`
+	Carbon CarbonReport    `json:"carbon"`
+	Label  string          `json:"label"`
+}
+
+type PollutionAnalysis struct {
+	Report  PollutionReport      `json:"report"`
+	Tiles   map[int]TileExposure `json:"tiles"`
+	homeMax []float32            // fast internal per-tile max exposure for Step without map overhead
+	soilDep []float64            // reused by StepPollution to avoid a 3rd radial spread pass!
+}
+
+var pollSourceNames = [...]string{
+	"Power plants",
+	"Industry",
+	"Solar",
+	"Aviation",
+	"Private jets",
+	"Maritime",
+	"Venues",
+	"Space launch",
+	"Transport",
+	"Expressway traffic",
+	"Expressway noise",
+	"Rail noise",
+	"Light rail noise",
+	"Local road traffic",
+	"Untreated sewage",
+	"Downstream sewage",
+	"Persistent ground contamination",
+}
+
+const (
+	srcPower = iota
+	srcIndustry
+	srcSolar
+	srcAviation
+	srcPrivateJet
+	srcMaritime
+	srcVenues
+	srcSpace
+	srcTransport
+	srcHighwayAir
+	srcHighwayNoise
+	srcRailNoise
+	srcLightRailNoise
+	srcLocalRoadNoise
+	srcSewage
+	srcDownstreamSewage
+	srcSoilPersist
+	numPollSources
+)
+
+// Precomputed Euclidean distance table for offsets 0..10 (eliminates ~700k math.Sqrt calls/tick).
+var sqrtLUT [11][11]float64
+
+func init() {
+	for dy := 0; dy <= 10; dy++ {
+		for dx := 0; dx <= 10; dx++ {
+			sqrtLUT[dy][dx] = math.Sqrt(float64(dx*dx + dy*dy))
+		}
+	}
+}
+
+type pollutionEmitter struct {
+	air, water, soil, noise, carbon float64
+	radius                          int
+	sourceID                        int
+}
+
+func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
+	if !active {
+		return pollutionEmitter{}
+	}
+	cleanFactor := 1.0
+	if w.PolicyPrograms["cleanAir"] > 0 {
+		cleanFactor = math.Max(0.55, 1.0-float64(w.PolicyPrograms["cleanAir"])/450.0)
+	}
+	switch t.Building {
+	case "power":
+		return pollutionEmitter{air: 26 * cleanFactor, soil: 3.5 * cleanFactor, noise: 16, carbon: 28 * cleanFactor, radius: 7, sourceID: srcPower}
+	case "factory":
+		return pollutionEmitter{air: 22 * cleanFactor, water: 12 * cleanFactor, soil: 4.5 * cleanFactor, noise: 22, carbon: 20 * cleanFactor, radius: 6, sourceID: srcIndustry}
+	case "solar":
+		return pollutionEmitter{noise: 1, radius: 1, sourceID: srcSolar}
+	case "airport":
+		return pollutionEmitter{air: 28 * cleanFactor, noise: 48, carbon: 38 * cleanFactor, radius: 9, sourceID: srcAviation}
+	case "cargoAirport":
+		return pollutionEmitter{air: 24 * cleanFactor, noise: 42, carbon: 32 * cleanFactor, radius: 8, sourceID: srcAviation}
+	case "privateJet":
+		return pollutionEmitter{air: 16 * cleanFactor, noise: 34, carbon: 26 * cleanFactor, radius: 7, sourceID: srcPrivateJet}
+	case "cargoPort":
+		return pollutionEmitter{air: 18 * cleanFactor, water: 18 * cleanFactor, soil: 2.5, noise: 26, carbon: 22 * cleanFactor, radius: 7, sourceID: srcMaritime}
+	case "marina":
+		return pollutionEmitter{water: 6, noise: 12, carbon: 5, radius: 4, sourceID: srcMaritime}
+	case "concert":
+		// Clean energy cannot reduce concert noise (acceptance criterion 7 in features/15).
+		return pollutionEmitter{noise: 34, carbon: 3, radius: 6, sourceID: srcVenues}
+	case "expo":
+		return pollutionEmitter{noise: 16, carbon: 5, radius: 4, sourceID: srcVenues}
+	case "mall":
+		return pollutionEmitter{noise: 14, carbon: 6, radius: 4, sourceID: srcVenues}
+	case "launchComplex":
+		return pollutionEmitter{air: 32 * cleanFactor, soil: 6.0 * cleanFactor, noise: 56, carbon: 44 * cleanFactor, radius: 10, sourceID: srcSpace}
+	case "recoveryPad":
+		return pollutionEmitter{air: 12 * cleanFactor, noise: 32, carbon: 14 * cleanFactor, radius: 7, sourceID: srcSpace}
+	case "busDepot":
+		return pollutionEmitter{air: 8 * cleanFactor, noise: 14, carbon: 8 * cleanFactor, radius: 4, sourceID: srcTransport}
+	}
+	return pollutionEmitter{}
+}
+
+func spreadCombined(air, water, soil, noise []float64, causeMask []uint32, cx, cy, radius int, aAmt, wAmt, sAmt, nAmt float64, srcID int) {
+	if radius <= 0 || radius > 10 {
+		return
+	}
+	if aAmt <= 0 && wAmt <= 0 && sAmt <= 0 && nAmt <= 0 {
+		return
+	}
+	rF := float64(radius)
+	invR := 1.0 / float64(radius+1)
+	soilR := maxInt(2, radius/2)
+	soilRF := float64(soilR)
+	invSoilR := 1.0 / float64(soilR+1)
+	var bit uint32
+	if causeMask != nil && srcID >= 0 {
+		bit = 1 << uint(srcID)
+	}
+	yMin := maxInt(0, cy-radius)
+	yMax := minInt(Size-1, cy+radius)
+	xMin := maxInt(0, cx-radius)
+	xMax := minInt(Size-1, cx+radius)
+	for ny := yMin; ny <= yMax; ny++ {
+		ady := ny - cy
+		if ady < 0 {
+			ady = -ady
+		}
+		row := ny * Size
+		for nx := xMin; nx <= xMax; nx++ {
+			adx := nx - cx
+			if adx < 0 {
+				adx = -adx
+			}
+			dist := sqrtLUT[ady][adx]
+			if dist > rF {
+				continue
+			}
+			falloff := 1.0 - dist*invR
+			idx := row + nx
+			touched := false
+			if aAmt > 0 {
+				if v := aAmt * falloff; v >= 0.25 {
+					air[idx] += v
+					touched = true
+				}
+			}
+			if wAmt > 0 {
+				if v := wAmt * falloff; v >= 0.25 {
+					water[idx] += v
+					touched = true
+				}
+			}
+			if nAmt > 0 {
+				if v := nAmt * falloff; v >= 0.25 {
+					noise[idx] += v
+					touched = true
+				}
+			}
+			if sAmt > 0 && dist <= soilRF {
+				if v := sAmt * (1.0 - dist*invSoilR); v >= 0.25 {
+					soil[idx] += v
+					touched = true
+				}
+			}
+			if touched && bit != 0 {
+				causeMask[idx] |= bit
+			}
+		}
+	}
+}
+
+func soilDecayRate(w *World, t *Tile) float64 {
+	decay := 1.0
+	if t.Surface == "trees" || t.Building == "park" {
+		decay += 0.8
+	}
+	if w.PolicyPrograms["cleanAir"] > 0 {
+		decay += float64(w.PolicyPrograms["cleanAir"]) / 200.0
+	}
+	return decay
+}
+
+func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnalysis {
+	air := make([]float64, Count)
+	water := make([]float64, Count)
+	soil := make([]float64, Count)
+	soilDep := make([]float64, Count)
+	noise := make([]float64, Count)
+	var causeMask []uint32
+	if includeTileMap {
+		causeMask = make([]uint32, Count)
+	}
+
+	airSources := map[string]float64{}
+	waterSources := map[string]float64{}
+	soilSources := map[string]float64{}
+	noiseSources := map[string]float64{}
+	carbonSources := map[string]float64{}
+
+	// Existing persistent soil contamination on tiles.
+	persistentSoilTotal := 0.0
+	for i := range w.Tiles {
+		sp := w.Tiles[i].SoilPollution
+		if sp > 0 {
+			soil[i] = sp
+			persistentSoilTotal += sp
+			if causeMask != nil {
+				causeMask[i] |= 1 << uint(srcSoilPersist)
+			}
+		}
+	}
+
+	// Active building emitters & road/rail noise/air.
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		x, y := i%Size, i/Size
+		if t.Road == "highway" {
+			spreadCombined(air, nil, nil, noise, causeMask, x, y, 4, 4.5, 0, 0, 14, srcHighwayNoise)
+			airSources["Expressway traffic"] += 4.5
+			noiseSources["Expressway noise"] += 14
+			carbonSources["Road traffic"] += 3.5
+		} else if t.Road != "" && a.Population > 0 {
+			noise[i] += 2.0
+			if causeMask != nil {
+				causeMask[i] |= 1 << uint(srcLocalRoadNoise)
+			}
+		}
+		if t.Track == "rail" {
+			spreadCombined(nil, nil, nil, noise, causeMask, x, y, 3, 0, 0, 0, 10, srcRailNoise)
+			noiseSources["Rail noise"] += 5
+		} else if t.Track == "lrt" || t.Track == "tram" {
+			spreadCombined(nil, nil, nil, noise, causeMask, x, y, 2, 0, 0, 0, 5, srcLightRailNoise)
+			noiseSources["Light rail noise"] += 2.5
+		}
+
+		if t.Building == "" {
+			continue
+		}
+		st := a.Status[i]
+		active := st != nil && st.Active
+		e := buildingPollution(w, t, active)
+		if e.radius > 0 {
+			label := pollSourceNames[e.sourceID]
+			noiseBoost := e.noise
+			if t.Building == "concert" && hasEventOnTile(w, i, w.Month+1) {
+				noiseBoost += 22
+			}
+			spreadCombined(air, water, soilDep, noise, causeMask, x, y, e.radius, e.air, e.water, e.soil, noiseBoost, e.sourceID)
+			if e.air > 0 {
+				airSources[label] += e.air
+			}
+			if e.water > 0 {
+				waterSources[label] += e.water
+			}
+			if e.soil > 0 {
+				soilSources[label] += e.soil
+			}
+			if noiseBoost > 0 {
+				noiseSources[label] += noiseBoost
+			}
+			if e.carbon > 0 {
+				carbonSources[label] += e.carbon
+			}
+		}
+		if st != nil && st.SewageDemand > st.SewageTreated+0.05 {
+			untreated := st.SewageDemand - st.SewageTreated
+			amt := math.Min(45, untreated*14)
+			spreadCombined(nil, water, nil, nil, causeMask, x, y, 5, 0, amt, 0, 0, srcSewage)
+			for dy := 2; dy <= 10 && y+dy < Size; dy += 2 {
+				downstream := amt * (1.0 - float64(dy)/12.0) * 0.65
+				if downstream > 0.5 {
+					spreadCombined(nil, water, nil, nil, causeMask, x, y+dy, 2, 0, downstream, 0, 0, srcDownstreamSewage)
+				}
+			}
+			waterSources["Untreated sewage"] += amt
+		}
+	}
+
+	// Merge live soil deposit with persistent ground contamination.
+	for i := 0; i < Count; i++ {
+		if soilDep[i] > 0 {
+			soil[i] += soilDep[i]
+		}
+	}
+	if len(soilSources) == 0 && persistentSoilTotal > 0.1 {
+		soilSources["Persistent ground contamination"] = round1(persistentSoilTotal)
+	}
+
+	if w.Last.Transport != nil && w.Last.Transport.Car > 0 {
+		carbonSources["Car commutes"] += float64(w.Last.Transport.Car) * 0.45
+	}
+
+	// Only active parks and planted woodland provide modest local air/noise buffering.
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		isActivePark := t.Building == "park" && a.Status[i] != nil && a.Status[i].Active
+		if !isActivePark && t.Surface != "trees" {
+			continue
+		}
+		x, y := i%Size, i/Size
+		buff := 2.5
+		if isActivePark {
+			buff = 4.0
+		}
+		yMin := maxInt(0, y-2)
+		yMax := minInt(Size-1, y+2)
+		xMin := maxInt(0, x-2)
+		xMax := minInt(Size-1, x+2)
+		for ny := yMin; ny <= yMax; ny++ {
+			row := ny * Size
+			for nx := xMin; nx <= xMax; nx++ {
+				idx := row + nx
+				if air[idx] > 0 {
+					air[idx] = math.Max(0, air[idx]-buff*0.55)
+				}
+				if noise[idx] > 0 {
+					noise[idx] = math.Max(0, noise[idx]-buff*0.4)
+				}
+			}
+		}
+	}
+
+	out := &PollutionAnalysis{
+		Report: PollutionReport{
+			Air:    PollutionMetric{WorstTile: -1, Sources: roundSourceMap(airSources)},
+			Water:  PollutionMetric{WorstTile: -1, Sources: roundSourceMap(waterSources)},
+			Soil:   PollutionMetric{WorstTile: -1, Sources: roundSourceMap(soilSources)},
+			Noise:  PollutionMetric{WorstTile: -1, Sources: roundSourceMap(noiseSources)},
+			Carbon: CarbonReport{Sources: roundSourceMap(carbonSources)},
+			Label:  "Live modeled exposure (abstract index 0–100; carbon separate)",
+		},
+	}
+	if includeTileMap {
+		out.Tiles = make(map[int]TileExposure, 512)
+	} else {
+		out.homeMax = make([]float32, Count)
+		out.soilDep = soilDep
+	}
+
+	totalCarbon := 0.0
+	for _, v := range carbonSources {
+		totalCarbon += v
+	}
+	out.Report.Carbon.MonthlyEmissions = math.Round(totalCarbon*10) / 10
+	if a.Population > 0 {
+		out.Report.Carbon.PerCapita = math.Round(totalCarbon/float64(a.Population)*100) / 100
+	}
+
+	popWeight := 0.0
+	airSum, waterSum, soilSum, noiseSum := 0.0, 0.0, 0.0, 0.0
+	activeCount := 0.0
+	activeAir, activeWater, activeSoil, activeNoise := 0.0, 0.0, 0.0, 0.0
+	// Fallback hotspots for uninhabited cities so avg > 0 NEVER pairs with max 0.0!
+	fallbackAir := PollutionMetric{WorstTile: -1}
+	fallbackWater := PollutionMetric{WorstTile: -1}
+	fallbackSoil := PollutionMetric{WorstTile: -1}
+	fallbackNoise := PollutionMetric{WorstTile: -1}
+
+	maskCache := map[uint32][]string{}
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		aV := clamp100(air[i])
+		wV := clamp100(water[i])
+		sV := clamp100(soil[i])
+		nV := clamp100(noise[i])
+		maxV := math.Max(math.Max(aV, wV), math.Max(sV, nV))
+
+		if out.homeMax != nil && t.Building == "home" {
+			out.homeMax[i] = float32(maxV)
+		}
+
+		// Store tile exposure for buildings (>= 1) or visible overlay tiles (>= 5).
+		if includeTileMap && (maxV >= 5 || (t.Building != "" && maxV >= 1) || t.SoilPollution >= 1) {
+			rec := 0
+			rising := false
+			if t.SoilPollution > 0.1 {
+				netDeposit := soilDep[i]*0.45 - soilDecayRate(w, t)
+				if netDeposit >= -0.05 {
+					rising = true
+				} else {
+					rec = int(math.Ceil(t.SoilPollution / (-netDeposit)))
+				}
+			}
+			mask := causeMask[i]
+			cList, ok := maskCache[mask]
+			if !ok {
+				cList = decodeCauseMask(mask, 3)
+				maskCache[mask] = cList
+			}
+			out.Tiles[i] = TileExposure{
+				Air:         round1(aV),
+				Water:       round1(wV),
+				Soil:        round1(sV),
+				Noise:       round1(nV),
+				Causes:      cList,
+				RecoveryEst: rec,
+				SoilRising:  rising,
+			}
+		}
+
+		if t.Building == "home" && t.Pop > 0 {
+			p := float64(t.Pop)
+			popWeight += p
+			airSum += aV * p
+			waterSum += wV * p
+			soilSum += sV * p
+			noiseSum += nV * p
+			updateHotspot(&out.Report.Air, aV, i, t.Pop, 30)
+			updateHotspot(&out.Report.Water, wV, i, t.Pop, 25)
+			updateHotspot(&out.Report.Soil, sV, i, t.Pop, 20)
+			updateHotspot(&out.Report.Noise, nV, i, t.Pop, 35)
+		} else if t.Building != "" {
+			activeCount++
+			activeAir += aV
+			activeWater += wV
+			activeSoil += sV
+			activeNoise += nV
+			updateHotspot(&fallbackAir, aV, i, 0, 30)
+			updateHotspot(&fallbackWater, wV, i, 0, 25)
+			updateHotspot(&fallbackSoil, sV, i, 0, 20)
+			updateHotspot(&fallbackNoise, nV, i, 0, 35)
+		}
+	}
+
+	if popWeight > 0 {
+		out.Report.Air.CityAverage = round1(airSum / popWeight)
+		out.Report.Water.CityAverage = round1(waterSum / popWeight)
+		out.Report.Soil.CityAverage = round1(soilSum / popWeight)
+		out.Report.Noise.CityAverage = round1(noiseSum / popWeight)
+	} else if activeCount > 0 {
+		out.Report.Air.CityAverage = round1(activeAir / activeCount)
+		out.Report.Water.CityAverage = round1(activeWater / activeCount)
+		out.Report.Soil.CityAverage = round1(activeSoil / activeCount)
+		out.Report.Noise.CityAverage = round1(activeNoise / activeCount)
+		out.Report.Air.WorstHotspot, out.Report.Air.WorstTile = fallbackAir.WorstHotspot, fallbackAir.WorstTile
+		out.Report.Water.WorstHotspot, out.Report.Water.WorstTile = fallbackWater.WorstHotspot, fallbackWater.WorstTile
+		out.Report.Soil.WorstHotspot, out.Report.Soil.WorstTile = fallbackSoil.WorstHotspot, fallbackSoil.WorstTile
+		out.Report.Noise.WorstHotspot, out.Report.Noise.WorstTile = fallbackNoise.WorstHotspot, fallbackNoise.WorstTile
+	}
+
+	return out
+}
+
+// StepPollution persists gradual soil accumulation and remediation, reusing soilDep from AnalyzePollution.
+func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *PollutionReport {
+	if a.Pollution == nil {
+		a.Pollution = AnalyzePollution(w, a, false)
+	}
+	deposit := a.Pollution.soilDep
+	if deposit == nil {
+		deposit = make([]float64, Count)
+		for i := range w.Tiles {
+			t := &w.Tiles[i]
+			if t.Building == "" {
+				continue
+			}
+			st := a.Status[i]
+			if st == nil || !st.Active {
+				continue
+			}
+			e := buildingPollution(w, t, true)
+			if e.soil > 0 {
+				x, y := i%Size, i/Size
+				spreadCombined(nil, nil, deposit, nil, nil, x, y, e.radius, 0, 0, e.soil, 0, -1)
+			}
+		}
+	}
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		dep := deposit[i] * 0.45
+		if dep > 0 || t.SoilPollution > 0 {
+			decay := soilDecayRate(w, t)
+			net := dep - decay*0.6
+			if dep == 0 {
+				net = -decay
+			}
+			t.SoilPollution = clamp100(math.Round((t.SoilPollution+net)*10) / 10)
+		}
+	}
+	rep := a.Pollution.Report
+	// Update car carbon using current month's transport report rather than stale last-month report.
+	if currentTransport != nil {
+		prevCar := rep.Carbon.Sources["Car commutes"]
+		newCar := round1(float64(currentTransport.Car) * 0.45)
+		if newCar > 0 {
+			rep.Carbon.Sources["Car commutes"] = newCar
+		} else {
+			delete(rep.Carbon.Sources, "Car commutes")
+		}
+		rep.Carbon.MonthlyEmissions = math.Max(0, round1(rep.Carbon.MonthlyEmissions-prevCar+newCar))
+		if w.Population > 0 {
+			rep.Carbon.PerCapita = math.Round(rep.Carbon.MonthlyEmissions/float64(w.Population)*100) / 100
+		}
+	}
+	rep.Label = "Last-month observed exposure (abstract index 0–100; carbon separate)"
+	return &rep
+}
+
+func updateHotspot(m *PollutionMetric, value float64, tile int, pop int, threshold float64) {
+	if value > m.WorstHotspot {
+		m.WorstHotspot = round1(value)
+		m.WorstTile = tile
+	}
+	if value >= threshold {
+		m.AffectedResidents += pop
+	}
+}
+
+func decodeCauseMask(mask uint32, limit int) []string {
+	if mask == 0 {
+		return nil
+	}
+	out := make([]string, 0, limit)
+	for id := 0; id < numPollSources && len(out) < limit; id++ {
+		if mask&(1<<uint(id)) != 0 {
+			out = append(out, pollSourceNames[id])
+		}
+	}
+	return out
+}
+
+func roundSourceMap(m map[string]float64) map[string]float64 {
+	out := map[string]float64{}
+	for k, v := range m {
+		if v > 0.05 {
+			out[k] = round1(v)
+		}
+	}
+	return out
+}
+
+func clamp100(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+func round1(v float64) float64 {
+	return math.Round(v*10) / 10
+}

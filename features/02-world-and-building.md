@@ -26,4 +26,4 @@ Chunk terrain and buildings spatially; render only visible chunks with level of 
 
 Benchmark hardware must be recorded. Target 30 FPS while panning a developed Foundation map, simulation tick p95 under 100 ms at normal speed, and responsive edits under 200 ms. Measure memory, agents, network edges, save size and load time. Do not silently delete residents or goods to meet frame budgets.
 
-The user explicitly confirmed landscaping tools. Detailed terrain brushes, grading, water/shoreline work, vegetation/public spaces, existing-city impacts and acceptance criteria are in [17](17-landscaping-and-terrain.md). The current map still has fixed terrain.
+The user explicitly confirmed landscaping tools. Detailed terrain brushes, grading, water/shoreline work, vegetation/public spaces, existing-city impacts and acceptance criteria are in [17](17-landscaping-and-terrain.md). Square-grid multi-cell (2×2) footprints, elevation grading, slope checks, canals/ponds and woodland/plaza tools are now implemented in the Go backend and browser UI.

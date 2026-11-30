@@ -34,6 +34,38 @@ func JobCount(w *World, kind string) int {
 		return 8
 	case "lab":
 		return 12
+	case "busStop":
+		return 0
+	case "busDepot":
+		return 10
+	case "hotel":
+		return 14
+	case "mall":
+		return 32
+	case "expo":
+		return 28
+	case "concert":
+		return 22
+	case "landmark":
+		return 16
+	case "ferryTerminal":
+		return 0
+	case "marina":
+		return 10
+	case "cargoPort":
+		return 30
+	case "airport":
+		return 36
+	case "cargoAirport":
+		return 26
+	case "privateJet":
+		return 12
+	case "spaceCampus":
+		return 28
+	case "launchComplex":
+		return 36
+	case "recoveryPad":
+		return 24
 	}
 	return CivicJobs(w, kind)
 }

@@ -53,3 +53,8 @@ Utility sewage throughput is already modeled, but it is not yet a water-contamin
 ## Delivery
 
 Add pollution sources, accumulation/propagation, meters/overlays and consequences alongside city infrastructure before treating tourism as a completed system. Implement visitor demand, external arrivals, hotels and spending next; then event scheduling, large malls, concert halls, expo operations and designer landmarks. All authoritative values and event/visitor ledgers run in the Go backend; the browser renders overlays, charts and animations.
+
+## Implemented checkpoint — 2026-11-30
+
+- **Pollution meters & overlays (`pollution.go`):** Separate Air, Water (including untreated-sewage downstream propagation), persistent Soil contamination (gradual decay & remediation), and Noise meters with both citywide averages and worst hotspots, plus separate Carbon emissions accounting, 4 live map overlays, per-tile source/recovery inspection, and clean-air/remediation funding. Values use abstract 0–100 indexes rather than calibrated physical AQI/dB units.
+- **Tourism & major venues (`tourism.go`):** Hotels, 2×2 Large malls (goods consumption & local shop competition), 2×2 Expo centres, 2×2 Concert halls, and 2×2 Designer landmarks (diminishing returns). Tourists are tracked separately from residents; players book or cancel events in the Tourism panel or Tile Inspector, creating arrival/departure surges, hotel occupancy, noise/cleanup costs, and reputation changes.

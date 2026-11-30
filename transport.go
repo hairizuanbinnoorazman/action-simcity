@@ -9,12 +9,21 @@ import (
 )
 
 type modeSpec struct {
-	minutes float64
-	seats   int
-	upkeep  float64
+	minutes     float64
+	seats       int
+	upkeep      float64
+	reliability float64
 }
 
-var modes = map[string]modeSpec{"rail": {.15, 100, 24}, "metro": {.2, 160, 30}, "lrt": {.3, 60, 16}, "tram": {.5, 30, 10}}
+var modes = map[string]modeSpec{
+	"rail":  {.15, 100, 24, 96},
+	"metro": {.2, 160, 30, 98},
+	"lrt":   {.3, 60, 16, 94},
+	"tram":  {.5, 30, 10, 86},
+	"bus":   {.62, 42, 9, 80},
+	"brt":   {.32, 70, 14, 95},
+	"ferry": {.35, 80, 16, 92},
+}
 
 type Leg struct {
 	From int   `json:"from"`
@@ -35,6 +44,7 @@ type Line struct {
 	Seats            int     `json:"seats"`
 	Capacity         int     `json:"capacity"`
 	OperatingCost    float64 `json:"operatingCost"`
+	Reliability      float64 `json:"reliability,omitempty"`
 }
 
 func trackPath(w *World, from, to int, mode string) []int {
@@ -75,6 +85,116 @@ func trackPath(w *World, from, to int, mode string) []int {
 	}
 	return nil
 }
+
+// roadPath finds the fastest road path between two bus stops, preferring dedicated busLane corridors.
+func roadPath(w *World, from, to int) ([]int, float64) {
+	anchor := func(at int) int {
+		for _, j := range Adjacent(at) {
+			if Front(w.Tiles[j].Road) {
+				return j
+			}
+		}
+		return -1
+	}
+	start, end := anchor(from), anchor(to)
+	if start < 0 || end < 0 {
+		return nil, 0
+	}
+	dist := make([]float64, Count)
+	prev := make([]int, Count)
+	for i := range dist {
+		dist[i] = math.Inf(1)
+		prev[i] = -1
+	}
+	dist[start] = 0
+	prev[start] = start
+	h := &routeHeap{}
+	heap.Init(h)
+	heap.Push(h, heapEntry{0, start})
+	for h.Len() > 0 {
+		cur := heap.Pop(h).(heapEntry)
+		if cur.cost > dist[cur.node] {
+			continue
+		}
+		if cur.node == end {
+			p := []int{end}
+			for prev[p[len(p)-1]] != p[len(p)-1] {
+				p = append(p, prev[p[len(p)-1]])
+			}
+			reverseInts(p)
+			brtSteps := 0
+			for _, cell := range p {
+				if w.Tiles[cell].Road == "busLane" {
+					brtSteps++
+				}
+			}
+			ratio := 0.0
+			if len(p) > 0 {
+				ratio = float64(brtSteps) / float64(len(p))
+			}
+			return p, ratio
+		}
+		for _, j := range Adjacent(cur.node) {
+			r := w.Tiles[j].Road
+			if !IsRoad(r) {
+				continue
+			}
+			step := 1.0
+			if r == "busLane" {
+				step = 0.55
+			} else if r == "highway" {
+				step = 0.75
+			}
+			nd := cur.cost + step
+			if nd < dist[j] {
+				dist[j] = nd
+				prev[j] = cur.node
+				heap.Push(h, heapEntry{nd, j})
+			}
+		}
+	}
+	return nil, 0
+}
+
+func waterPath(w *World, from, to int) []int {
+	anchor := func(at int) int {
+		for _, j := range BuildingAdjacent(w, at) {
+			if w.Tiles[j].Terrain == "water" {
+				return j
+			}
+		}
+		return -1
+	}
+	start, end := anchor(from), anchor(to)
+	if start < 0 || end < 0 {
+		return nil
+	}
+	prev := make([]int, Count)
+	for i := range prev {
+		prev[i] = -1
+	}
+	queue := []int{start}
+	prev[start] = start
+	for q := 0; q < len(queue); q++ {
+		i := queue[q]
+		if i == end {
+			p := []int{i}
+			for prev[p[len(p)-1]] != p[len(p)-1] {
+				p = append(p, prev[p[len(p)-1]])
+			}
+			reverseInts(p)
+			return p
+		}
+		for _, j := range Adjacent(i) {
+			if prev[j] < 0 && w.Tiles[j].Terrain == "water" {
+				prev[j] = i
+				queue = append(queue, j)
+			}
+		}
+	}
+	return nil
+}
+
 func reverseInts(a []int) {
 	for i, j := 0, len(a)-1; i < j; i, j = i+1, j-1 {
 		a[i], a[j] = a[j], a[i]
@@ -88,7 +208,7 @@ func CompleteLine(w *World, mode string, stations []int) Line {
 		config = LineConfig{1, 1}
 	}
 	model := modes[mode]
-	line := Line{ID: id, Mode: mode, Stations: stations, Legs: []Leg{}, Path: []int{}, Fleet: config.Fleet, Fare: config.Fare, Seats: model.seats, Capacity: config.Fleet * model.seats * 4, OperatingCost: float64(config.Fleet) * model.upkeep}
+	line := Line{ID: id, Mode: mode, Stations: stations, Legs: []Leg{}, Path: []int{}, Fleet: config.Fleet, Fare: config.Fare, Seats: model.seats, Capacity: config.Fleet * model.seats * 4, OperatingCost: float64(config.Fleet) * model.upkeep, Reliability: model.reliability}
 	duration := 0.0
 	for i := 1; i < len(stations); i++ {
 		p := trackPath(w, stations[i-1], stations[i], mode)
@@ -111,7 +231,112 @@ func CompleteLine(w *World, mode string, stations []int) Line {
 	return line
 }
 
-var linePattern = regexp.MustCompile(`^(rail|metro|lrt|tram):[0-9]+$`)
+func CompleteBusLine(w *World, stops []int) Line {
+	sort.Ints(stops)
+	legs := []Leg{}
+	fullPath := []int{}
+	brtCells, totalCells := 0, 0
+	for i := 1; i < len(stops); i++ {
+		p, _ := roadPath(w, stops[i-1], stops[i])
+		if len(p) == 0 {
+			continue
+		}
+		legs = append(legs, Leg{stops[i-1], stops[i], p})
+		if len(fullPath) == 0 {
+			fullPath = append(fullPath, p...)
+		} else {
+			fullPath = append(fullPath, p[1:]...)
+		}
+		for _, c := range p {
+			totalCells++
+			if w.Tiles[c].Road == "busLane" {
+				brtCells++
+			}
+		}
+	}
+	mode := "bus"
+	if totalCells > 0 && float64(brtCells)/float64(totalCells) >= 0.5 {
+		mode = "brt"
+	}
+	// Keep line ID stable as bus:<firstStop> even when promoted to BRT so config, ridership history & highlight never break!
+	id := fmt.Sprintf("bus:%d", stops[0])
+	config, ok := w.TransitConfig[id]
+	if !ok {
+		if prev, has := w.TransitConfig[fmt.Sprintf("brt:%d", stops[0])]; has {
+			config = prev
+		} else {
+			config = LineConfig{1, 1}
+		}
+	}
+	model := modes[mode]
+	duration := 0.0
+	for _, leg := range legs {
+		for _, c := range leg.Path[1:] {
+			if w.Tiles[c].Road == "busLane" {
+				duration += modes["brt"].minutes
+			} else {
+				duration += modes["bus"].minutes
+			}
+		}
+		duration += 0.8
+	}
+	rel := model.reliability
+	if totalCells > 0 {
+		rel = round1(80 + 16*(float64(brtCells)/float64(totalCells)))
+	}
+	line := Line{
+		ID:               id,
+		Mode:             mode,
+		Stations:         stops,
+		Legs:             legs,
+		Path:             fullPath,
+		Length:           len(fullPath),
+		Fleet:            config.Fleet,
+		Fare:             config.Fare,
+		Seats:            model.seats,
+		Capacity:         config.Fleet * model.seats * 4,
+		OperatingCost:    float64(config.Fleet) * model.upkeep,
+		RoundTripMinutes: math.Max(2, 2*duration),
+		Reliability:      rel,
+	}
+	if line.Fleet > 0 {
+		line.Headway = line.RoundTripMinutes / float64(line.Fleet)
+	}
+	return line
+}
+
+func CompleteFerryLine(w *World, terminals []int) Line {
+	sort.Ints(terminals)
+	id := fmt.Sprintf("ferry:%d", terminals[0])
+	config, ok := w.TransitConfig[id]
+	if !ok {
+		config = LineConfig{1, 1}
+	}
+	model := modes["ferry"]
+	line := Line{ID: id, Mode: "ferry", Stations: terminals, Legs: []Leg{}, Path: []int{}, Fleet: config.Fleet, Fare: config.Fare, Seats: model.seats, Capacity: config.Fleet * model.seats * 4, OperatingCost: float64(config.Fleet) * model.upkeep, Reliability: model.reliability}
+	duration := 0.0
+	for i := 1; i < len(terminals); i++ {
+		p := waterPath(w, terminals[i-1], terminals[i])
+		if len(p) == 0 {
+			continue
+		}
+		line.Legs = append(line.Legs, Leg{terminals[i-1], terminals[i], p})
+		if len(line.Path) == 0 {
+			line.Path = append(line.Path, p...)
+		} else {
+			line.Path = append(line.Path, p[1:]...)
+		}
+		duration += float64(maxInt(0, len(p)-1))*model.minutes + 1.5
+	}
+	line.Length = len(line.Path)
+	line.RoundTripMinutes = math.Max(3, 2*duration)
+	if line.Fleet > 0 {
+		line.Headway = line.RoundTripMinutes / float64(line.Fleet)
+	}
+	return line
+}
+
+var linePattern = regexp.MustCompile(`^(rail|metro|lrt|tram|bus|brt|ferry):[0-9]+$`)
 
 func ConfigureLine(w *World, id string, fleet, fare int) Result {
 	if !linePattern.MatchString(id) || fleet < 0 || fleet > 8 || fare < 0 || fare > 10 {
@@ -178,7 +403,7 @@ func (h routeHeap) Less(i, j int) bool { return h[i].cost < h[j].cost }
 func (h routeHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
 func (h *routeHeap) Push(v any)        { *h = append(*h, v.(heapEntry)) }
 func (h *routeHeap) Pop() any          { a := *h; n := len(a); v := a[n-1]; *h = a[:n-1]; return v }
-func makeRouteTree(w *World, a *Analysis, mode string) routeTree {
+func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree {
 	stationIDs := []int{}
 	nodes := map[int]int{}
 	for _, l := range a.Lines {
@@ -196,7 +421,7 @@ func makeRouteTree(w *World, a *Analysis, mode string) routeTree {
 	}
 	if mode == "walk" {
 		for _, s := range stationIDs {
-			for _, front := range Adjacent(s) {
+			for _, front := range BuildingAdjacent(w, s) {
 				if Front(w.Tiles[front].Road) {
 					add(nodes[s], front, 1, nil, "")
 					add(front, nodes[s], 1, nil, "")
@@ -215,7 +440,19 @@ func makeRouteTree(w *World, a *Analysis, mode string) routeTree {
 				add(onboard[s], nodes[s], 0, nil, "")
 			}
 			for _, leg := range l.Legs {
-				cost := float64(maxInt(0, len(leg.Path)-1))*modes[l.Mode].minutes + 1
+				cost := 0.0
+				if l.Mode == "bus" || l.Mode == "brt" {
+					for _, c := range leg.Path[1:] {
+						if w.Tiles[c].Road == "busLane" {
+							cost += modes["brt"].minutes
+						} else {
+							cost += modes["bus"].minutes
+						}
+					}
+					cost += 0.8
+				} else {
+					cost = float64(maxInt(0, len(leg.Path)-1))*modes[l.Mode].minutes + 1
+				}
 				add(onboard[leg.From], onboard[leg.To], cost, &ride{l.ID, leg.Path}, "")
 				reversed := append([]int{}, leg.Path...)
 				reverseInts(reversed)
@@ -236,7 +473,10 @@ func makeRouteTree(w *World, a *Analysis, mode string) routeTree {
 		if st == nil || !st.Active || JobCount(w, string(t.Building)) == 0 {
 			continue
 		}
-		for _, f := range Adjacent(i) {
+		if openJobs != nil && (st.Component < 0 || openJobs[st.Component] <= 0) {
+			continue
+		}
+		for _, f := range BuildingAdjacent(w, i) {
 			if !Front(w.Tiles[f].Road) {
 				continue
 			}
@@ -258,6 +498,9 @@ func makeRouteTree(w *World, a *Analysis, mode string) routeTree {
 		if mode == "car" {
 			if k == "highway" {
 				return .3
+			}
+			if k == "busLane" {
+				return 1.2 // general car traffic is slowed by dedicated bus lanes
 			}
 			return .8
 		}
@@ -351,7 +594,22 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 		r.Unserved = r.Requested
 		return r, supported
 	}
-	trees := []routeTree{makeRouteTree(w, a, "walk"), makeRouteTree(w, a, "bike"), makeRouteTree(w, a, "car")}
+	buildTrees := func() []routeTree {
+		return []routeTree{
+			makeRouteTree(w, a, "walk", jobs),
+			makeRouteTree(w, a, "bike", jobs),
+			makeRouteTree(w, a, "car", jobs),
+		}
+	}
+	hasRemainingJobs := func() bool {
+		for _, j := range jobs {
+			if j > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	trees := buildTrees()
 	sort.SliceStable(homes, func(i, j int) bool {
 		if w.Tiles[homes[i]].Pop == w.Tiles[homes[j]].Pop {
 			return homes[i] < homes[j]
@@ -390,77 +648,96 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 			}
 			r.Requested += workers
 			remaining, served := workers, 0
-			options := []option{}
-			if st.Active {
-				for ti := range trees {
-					for _, f := range Adjacent(i) {
-						if Front(w.Tiles[f].Road) && finite(trees[ti].distance[f]) {
-							options = append(options, option{ti, f, trees[ti].distance[f] + 1})
+			for attempt := 0; remaining > 0 && attempt < len(a.Groups)+1; attempt++ {
+				options := []option{}
+				if st.Active {
+					for ti := range trees {
+						for _, f := range Adjacent(i) {
+							if Front(w.Tiles[f].Road) && finite(trees[ti].distance[f]) {
+								options = append(options, option{ti, f, trees[ti].distance[f] + 1})
+							}
 						}
 					}
 				}
-			}
-			sort.SliceStable(options, func(i, j int) bool { return options[i].time < options[j].time })
-			for _, o := range options {
-				if remaining == 0 {
+				sort.SliceStable(options, func(i, j int) bool { return options[i].time < options[j].time })
+				exhaustedHit := false
+				progress := false
+				for _, o := range options {
+					if remaining == 0 {
+						break
+					}
+					tree := &trees[o.tree]
+					dest := tree.destination[o.front]
+					if dest < 0 {
+						continue
+					}
+					if jobs[dest] == 0 {
+						exhaustedHit = true
+						continue
+					}
+					path, lines, boardings := traceJourney(tree, o.front)
+					usage := map[string]int{}
+					order := []string{}
+					for _, id := range boardings {
+						if usage[id] == 0 {
+							order = append(order, id)
+						}
+						usage[id]++
+					}
+					available := remaining
+					for _, id := range order {
+						available = minInt(available, slots[id]/usage[id])
+					}
+					count := minInt(remaining, minInt(jobs[dest], available))
+					if count == 0 {
+						continue
+					}
+					jobs[dest] -= count
+					if jobs[dest] == 0 {
+						exhaustedHit = true
+					}
+					r.WorkersByComponent[dest] += count
+					remaining -= count
+					served += count
+					progress = true
+					mode := tree.mode
+					if len(lines) > 0 {
+						mode = "transit"
+					}
+					switch mode {
+					case "walk":
+						r.Walk += count
+					case "bike":
+						r.Bike += count
+					case "car":
+						r.Car += count
+					case "transit":
+						r.Transit += count
+					}
+					minutes := o.time
+					for _, id := range boardings {
+						minutes -= float64(a.Lines[lineIndex[id]].Fare) * .5
+					}
+					weightedTime += minutes * float64(count)
+					for _, id := range order {
+						n := usage[id]
+						slots[id] -= count * n
+						r.Lines[lineIndex[id]].Passengers += count * 2 * n
+						r.Fares += float64(count * 2 * n * a.Lines[lineIndex[id]].Fare)
+					}
+					if !growth && len(r.Journeys) < 120 {
+						if len(path) > 2048 {
+							path = path[:2048]
+						}
+						r.Journeys = append(r.Journeys, Journey{i, count, mode, path, lines, minutes})
+					}
+				}
+				if remaining > 0 && exhaustedHit && hasRemainingJobs() {
+					trees = buildTrees()
+					continue
+				}
+				if !progress {
 					break
-				}
-				tree := &trees[o.tree]
-				dest := tree.destination[o.front]
-				if dest < 0 || jobs[dest] == 0 {
-					continue
-				}
-				path, lines, boardings := traceJourney(tree, o.front)
-				usage := map[string]int{}
-				order := []string{}
-				for _, id := range boardings {
-					if usage[id] == 0 {
-						order = append(order, id)
-					}
-					usage[id]++
-				}
-				available := remaining
-				for _, id := range order {
-					available = minInt(available, slots[id]/usage[id])
-				}
-				count := minInt(remaining, minInt(jobs[dest], available))
-				if count == 0 {
-					continue
-				}
-				jobs[dest] -= count
-				r.WorkersByComponent[dest] += count
-				remaining -= count
-				served += count
-				mode := tree.mode
-				if len(lines) > 0 {
-					mode = "transit"
-				}
-				switch mode {
-				case "walk":
-					r.Walk += count
-				case "bike":
-					r.Bike += count
-				case "car":
-					r.Car += count
-				case "transit":
-					r.Transit += count
-				}
-				minutes := o.time
-				for _, id := range boardings {
-					minutes -= float64(a.Lines[lineIndex[id]].Fare) * .5
-				}
-				weightedTime += minutes * float64(count)
-				for _, id := range order {
-					n := usage[id]
-					slots[id] -= count * n
-					r.Lines[lineIndex[id]].Passengers += count * 2 * n
-					r.Fares += float64(count * 2 * n * a.Lines[lineIndex[id]].Fare)
-				}
-				if !growth && len(r.Journeys) < 120 {
-					if len(path) > 2048 {
-						path = path[:2048]
-					}
-					r.Journeys = append(r.Journeys, Journey{i, count, mode, path, lines, minutes})
 				}
 			}
 			r.Served += served
