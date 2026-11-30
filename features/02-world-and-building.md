@@ -27,3 +27,17 @@ Chunk terrain and buildings spatially; render only visible chunks with level of 
 Benchmark hardware must be recorded. Target 30 FPS while panning a developed Foundation map, simulation tick p95 under 100 ms at normal speed, and responsive edits under 200 ms. Measure memory, agents, network edges, save size and load time. Do not silently delete residents or goods to meet frame budgets.
 
 The user explicitly confirmed landscaping tools. Detailed terrain brushes, grading, water/shoreline work, vegetation/public spaces, existing-city impacts and acceptance criteria are in [17](17-landscaping-and-terrain.md). Square-grid multi-cell (2×2) footprints, elevation grading, slope checks, canals/ponds and woodland/plaza tools are now implemented in the Go backend and browser UI.
+
+## Measured allocation checkpoint (2026-11-30)
+
+On Linux/amd64, Go 1.26.1, AMD Ryzen 7 255 / Radeon 780M, 16 logical CPUs and GOMAXPROCS 16, `BenchmarkDenseStep` uses the same 128×128 synthetic world with 7,616 initial buildings, three warm-up months and ten timed updates. Three unprofiled samples per version compared committed baseline `08b46c6` with the allocation refactor:
+
+| Metric (median of three samples) | Baseline | Refactor |
+| --- | ---: | ---: |
+| Monthly update | 342.6 ms | 246.1 ms |
+| Allocated bytes/update | 287.4 MB | 94.8 MB |
+| Allocations/update | 1,906,676 | 277,243 |
+
+The complete month-13 exported states matched, including 67,357 numeric fields (absolute tolerance 1e-7) and exact array/string/boolean values. Existing native, reference-parity and race checks also passed. Typed priority queues preserve tie order; route buffers are reused only inside one transport allocation operation, and utility graphs reuse scratch space between priority tiers. No residents, inventories, routes or service rules are removed to improve timing.
+
+A separate 30-month engine run measured p50 247.1 ms and p95 426.2 ms: the 100 ms target remains unmet. A fresh UI playtest imported the month-13 city with 25,200 residents, navigated and saved/loaded successfully, but observed updates pending beyond 400 ms and rapid resident loss amid the fixture's existing pollution, riots and fires. It did not measure rigorous FPS or compare baseline browser performance. Thus this checkpoint proves a repeatable allocation/time reduction, not a stable city, a populated 100k benchmark, larger physical maps, or the full Foundation scale gate. Dense civic/transit/freight workloads, end-to-end persistence/serialization latency, sustained population and frame-time measurements still need dedicated validation.

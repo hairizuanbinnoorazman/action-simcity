@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -51,19 +52,47 @@ func runBenchmark(months int) {
 	}
 	w := DenseWorld()
 	timings := make([]float64, 0, months)
+	populations := make([]int, 0, months)
+	var memoryBefore, memoryAfter runtime.MemStats
 	buildings := 0
 	for _, t := range w.Tiles {
 		if t.Building != "" {
 			buildings++
 		}
 	}
+	runtime.ReadMemStats(&memoryBefore)
 	for n := 0; n < months; n++ {
 		start := time.Now()
 		Step(w)
+		populations = append(populations, w.Population)
 		timings = append(timings, float64(time.Since(start).Microseconds())/1000)
 	}
+	runtime.ReadMemStats(&memoryAfter)
 	sort.Float64s(timings)
-	result := map[string]any{"runtime": runtime.Version(), "implementation": "native-go", "map": []int{Size, Size}, "buildings": buildings, "population": w.Population, "months": months, "tickP50ms": timings[len(timings)/2], "tickP95ms": timings[minInt(len(timings)-1, int(float64(len(timings))*.95))], "limitations": "Synthetic monthly engine benchmark. No rendering, persistence/network serialization, lane traffic or dense civic-facility workload; not a full release-scale claim."}
+	result := map[string]any{"runtime": runtime.Version(), "implementation": "native-go", "map": []int{Size, Size}, "buildings": buildings, "population": w.Population, "months": months, "tickP50ms": timings[len(timings)/2], "tickP95ms": timings[minInt(len(timings)-1, int(float64(len(timings))*.95))], "limitations": "Synthetic monthly engine benchmark. No rendering, persistence/network serialization, lane traffic or dense civic-facility workload; The fixture can develop pollution, unrest and population collapse; inspect populationTrace. Not a sustainable-city or release-scale claim."}
+	cpuModel := "unavailable"
+	if cpuInfo, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		for _, line := range strings.Split(string(cpuInfo), "\n") {
+			key, value, found := strings.Cut(line, ":")
+			if found && strings.TrimSpace(key) == "model name" {
+				cpuModel = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	result["populationTrace"] = populations
+	buildingsAtEnd := 0
+	for _, t := range w.Tiles {
+		if t.Building != "" {
+			buildingsAtEnd++
+		}
+	}
+	result["buildingsAtEnd"] = buildingsAtEnd
+	result["hardware"] = map[string]any{"cpuModel": cpuModel, "logicalCPUs": runtime.NumCPU(), "gomaxprocs": runtime.GOMAXPROCS(0), "os": runtime.GOOS, "arch": runtime.GOARCH}
+	result["allocatedBytesPerTick"] = float64(memoryAfter.TotalAlloc-memoryBefore.TotalAlloc) / float64(months)
+	result["allocationsPerTick"] = float64(memoryAfter.Mallocs-memoryBefore.Mallocs) / float64(months)
+	result["heapBytesAtEnd"] = memoryAfter.HeapAlloc
+	result["garbageCollections"] = memoryAfter.NumGC - memoryBefore.NumGC
 	data, _ := json.MarshalIndent(result, "", "  ")
 	fmt.Fprintln(os.Stdout, string(data))
 }

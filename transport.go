@@ -1,7 +1,6 @@
 package main
 
 import (
-	"container/heap"
 	"fmt"
 	"math"
 	"regexp"
@@ -109,10 +108,9 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 	dist[start] = 0
 	prev[start] = start
 	h := &routeHeap{}
-	heap.Init(h)
-	heap.Push(h, heapEntry{0, start})
+	h.push(heapEntry{0, start})
 	for h.Len() > 0 {
-		cur := heap.Pop(h).(heapEntry)
+		cur := h.pop()
 		if cur.cost > dist[cur.node] {
 			continue
 		}
@@ -149,7 +147,7 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 			if nd < dist[j] {
 				dist[j] = nd
 				prev[j] = cur.node
-				heap.Push(h, heapEntry{nd, j})
+				h.push(heapEntry{nd, j})
 			}
 		}
 	}
@@ -384,6 +382,7 @@ type routeTree struct {
 	parent, destination []int
 	rides               []*ride
 	boarding            []string
+	queue               routeHeap
 }
 type heapEntry struct {
 	cost float64
@@ -391,12 +390,48 @@ type heapEntry struct {
 }
 type routeHeap []heapEntry
 
-func (h routeHeap) Len() int           { return len(h) }
-func (h routeHeap) Less(i, j int) bool { return h[i].cost < h[j].cost }
-func (h routeHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *routeHeap) Push(v any)        { *h = append(*h, v.(heapEntry)) }
-func (h *routeHeap) Pop() any          { a := *h; n := len(a); v := a[n-1]; *h = a[:n-1]; return v }
+func (h routeHeap) Len() int { return len(h) }
+
+// Typed heap operations preserve container/heap's cost-only tie order without
+// boxing every queue entry through an interface.
+func (h *routeHeap) push(v heapEntry) {
+	*h = append(*h, v)
+	j := len(*h) - 1
+	for j > 0 {
+		i := (j - 1) / 2
+		if !((*h)[j].cost < (*h)[i].cost) {
+			break
+		}
+		(*h)[i], (*h)[j] = (*h)[j], (*h)[i]
+		j = i
+	}
+}
+func (h *routeHeap) pop() heapEntry {
+	a := *h
+	n := len(a) - 1
+	a[0], a[n] = a[n], a[0]
+	for i := 0; ; {
+		j := 2*i + 1
+		if j >= n {
+			break
+		}
+		if j+1 < n && a[j+1].cost < a[j].cost {
+			j++
+		}
+		if !(a[j].cost < a[i].cost) {
+			break
+		}
+		a[i], a[j] = a[j], a[i]
+		i = j
+	}
+	v := a[n]
+	*h = a[:n]
+	return v
+}
 func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree {
+	return makeRouteTreeReusing(w, a, mode, openJobs, routeTree{})
+}
+func makeRouteTreeReusing(w *World, a *Analysis, mode string, openJobs []int, tree routeTree) routeTree {
 	stationIDs := []int{}
 	nodes := map[int]int{}
 	for _, l := range a.Lines {
@@ -448,14 +483,20 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 			}
 		}
 	}
-	tree := routeTree{mode: mode, distance: make([]float64, nextNode), parent: make([]int, nextNode), destination: make([]int, nextNode), rides: make([]*ride, nextNode), boarding: make([]string, nextNode)}
+	tree.mode = mode
+	tree.distance = resizeBuffer(tree.distance, nextNode)
+	tree.parent = resizeBuffer(tree.parent, nextNode)
+	tree.destination = resizeBuffer(tree.destination, nextNode)
+	tree.rides = resizeBuffer(tree.rides, nextNode)
+	tree.boarding = resizeBuffer(tree.boarding, nextNode)
 	for i := range tree.distance {
 		tree.distance[i] = math.Inf(1)
 		tree.parent[i] = -1
 		tree.destination[i] = -1
+		tree.rides[i] = nil
+		tree.boarding[i] = ""
 	}
-	h := &routeHeap{}
-	heap.Init(h)
+	h := tree.queue[:0]
 	for i, t := range w.Tiles {
 		st := a.Status[i]
 		if st == nil || !st.Active || JobCount(w, string(t.Building)) == 0 {
@@ -478,7 +519,7 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 			if cost < tree.distance[f] {
 				tree.distance[f] = cost
 				tree.destination[f] = st.Component
-				heap.Push(h, heapEntry{cost, f})
+				h.push(heapEntry{cost, f})
 			}
 		}
 	}
@@ -504,21 +545,12 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 		return 2
 	}
 	for h.Len() > 0 {
-		entry := heap.Pop(h).(heapEntry)
+		entry := h.pop()
 		i, cost := entry.node, entry.cost
 		if cost != tree.distance[i] {
 			continue
 		}
-		next := []routeEdge{}
-		if i < Count {
-			for _, j := range Adjacent(i) {
-				if RoadConnection(w.Tiles[i], w.Tiles[j]) && (mode == "car" || Front(w.Tiles[j].Road)) {
-					next = append(next, routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road) + roadCrossingWait(w.Tiles[i]) + roadCrossingWait(w.Tiles[j])) / 2})
-				}
-			}
-		}
-		next = append(next, edges[i]...)
-		for _, e := range next {
+		relax := func(e routeEdge) {
 			value := cost + e.cost
 			if value < tree.distance[e.to] {
 				tree.distance[e.to] = value
@@ -526,10 +558,21 @@ func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree
 				tree.destination[e.to] = tree.destination[i]
 				tree.rides[e.to] = e.ride
 				tree.boarding[e.to] = e.boarding
-				heap.Push(h, heapEntry{value, e.to})
+				h.push(heapEntry{value, e.to})
 			}
 		}
+		if i < Count {
+			for _, j := range Adjacent(i) {
+				if RoadConnection(w.Tiles[i], w.Tiles[j]) && (mode == "car" || Front(w.Tiles[j].Road)) {
+					relax(routeEdge{to: j, cost: (roadCost(w.Tiles[i].Road) + roadCost(w.Tiles[j].Road) + roadCrossingWait(w.Tiles[i]) + roadCrossingWait(w.Tiles[j])) / 2})
+				}
+			}
+		}
+		for _, e := range edges[i] {
+			relax(e)
+		}
 	}
+	tree.queue = h
 	return tree
 }
 func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
@@ -585,11 +628,10 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 		r.Unserved = r.Requested
 		return r, supported
 	}
-	buildTrees := func() []routeTree {
-		return []routeTree{
-			makeRouteTree(w, a, "walk", jobs),
-			makeRouteTree(w, a, "bike", jobs),
-			makeRouteTree(w, a, "car", jobs),
+	trees := []routeTree{{}, {}, {}}
+	buildTrees := func() {
+		for i, mode := range []string{"walk", "bike", "car"} {
+			trees[i] = makeRouteTreeReusing(w, a, mode, jobs, trees[i])
 		}
 	}
 	hasRemainingJobs := func() bool {
@@ -600,7 +642,7 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 		}
 		return false
 	}
-	trees := buildTrees()
+	buildTrees()
 	sort.SliceStable(homes, func(i, j int) bool {
 		if w.Tiles[homes[i]].Pop == w.Tiles[homes[j]].Pop {
 			return homes[i] < homes[j]
@@ -724,7 +766,7 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 					}
 				}
 				if remaining > 0 && exhaustedHit && hasRemainingJobs() {
-					trees = buildTrees()
+					buildTrees()
 					continue
 				}
 				if !progress {

@@ -95,6 +95,10 @@ go run . -benchmark 30
 
 Go tests cover native mechanics, five behavior-parity fixtures, persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
 
+For repeatable allocation profiling, use `go test -run '^$' -bench '^BenchmarkDenseStep$' -benchtime=10x -count=3`. It warms the synthetic city for three months and measures months 4–13. Keep the same iteration count for comparisons: the city evolves and can develop severe unrest. Add `-cpuprofile /tmp/civic.cpu -memprofile /tmp/civic.mem` for Go profiles. `CITY_BENCHMARK_SAVE=/tmp/civic.json` optionally exports the final valid city for UI import or state comparison. Compare complete saved results with `node tests/compare-saves.mjs before.json after.json` (absolute numeric tolerance 1e-7; array order and all other values are exact).
+
+The regular `go run . -benchmark 30` output includes hardware, allocations, GC count, final heap size and population trace. This fixture lacks civic/transit load and can lose residents to pollution/unrest; neither an emptying city nor an engine-only timing establishes sustainable large-city performance. See the measured checkpoint in [world and scale](features/02-world-and-building.md).
+
 Browser checks additionally need Node 20+, Playwright and Chromium. **They reset the connected QA city**, so use a separate server/data directory:
 
 ```sh

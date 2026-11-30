@@ -202,8 +202,10 @@ func emptyFlow() flowResult {
 }
 
 type flowGraph struct {
-	head, to, next    []int
-	capacity, initial []float64
+	head, to, next                 []int
+	capacity, initial              []float64
+	level, queue, arc, nodes, path []int
+	limit                          []float64
 }
 
 func (f *flowGraph) node() int { f.head = append(f.head, -1); return len(f.head) - 1 }
@@ -219,12 +221,13 @@ func (f *flowGraph) edge(from, to int, capacity float64) int {
 }
 func (f *flowGraph) max(source, sink int) float64 {
 	n := len(f.head)
-	level := make([]int, n)
-	queue := make([]int, n)
-	arc := make([]int, n)
-	nodes := make([]int, n)
-	path := make([]int, n)
-	limit := make([]float64, n)
+	f.level = resizeBuffer(f.level, n)
+	f.queue = resizeBuffer(f.queue, n)
+	f.arc = resizeBuffer(f.arc, n)
+	f.nodes = resizeBuffer(f.nodes, n)
+	f.path = resizeBuffer(f.path, n)
+	f.limit = resizeBuffer(f.limit, n)
+	level, queue, arc, nodes, path, limit := f.level, f.queue, f.arc, f.nodes, f.path, f.limit
 	total := 0.0
 	for {
 		for i := range level {
@@ -301,7 +304,32 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 	if !hasSource || !hasDemand {
 		return out
 	}
-	f := &flowGraph{}
+	// Reserve a bounded upper estimate once, keeping the graph's insertion order.
+	conduitsCount := 0
+	for _, t := range w.Tiles {
+		if UtilityLevel(t, field) > 0 {
+			conduitsCount++
+		}
+	}
+	nodeCapacity := 2 + 2*conduitsCount
+	edgeCapacity := 5 * conduitsCount
+	reserveEndpoint := func(i int) {
+		fw, fh := ToolFootprint(string(w.Tiles[i].Building))
+		nodeCapacity++
+		edgeCapacity += 1 + fw*fh + 2*fw + 2*fh
+	}
+	for _, p := range producers {
+		if p.amount > 1e-8 {
+			reserveEndpoint(p.i)
+		}
+	}
+	for _, c := range consumers {
+		if c.amount > 1e-8 {
+			reserveEndpoint(c.i)
+		}
+	}
+	edgeCapacity *= 2 // Every forward edge has a residual reverse edge.
+	f := &flowGraph{head: make([]int, 0, nodeCapacity), to: make([]int, 0, edgeCapacity), next: make([]int, 0, edgeCapacity), capacity: make([]float64, 0, edgeCapacity), initial: make([]float64, 0, edgeCapacity)}
 	source, sink := f.node(), f.node()
 	inputs, outputs := make([]int, Count), make([]int, Count)
 	for i := range inputs {
