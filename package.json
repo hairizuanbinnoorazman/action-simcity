@@ -20,7 +20,8 @@
     "benchmark:reference": "node tests/benchmark.mjs",
     "test:restart": "node tests/backend-restart.mjs",
     "test:goods-browser": "node tests/goods-browser.mjs",
-    "test:gateway-goods-browser": "node tests/gateway-goods-browser.mjs"
+    "test:gateway-goods-browser": "node tests/gateway-goods-browser.mjs",
+    "test:zoning-browser": "node tests/zoning-browser.mjs"
   },
   "devDependencies": {
     "playwright": "1.58.2"

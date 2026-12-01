@@ -40,7 +40,7 @@ func Step(w *World) *Analysis {
 		if _, civic := civicTypes[string(t.Building)]; civic {
 			upkeep += 2 + tool.Upkeep*float64(CivicFunding(w, string(t.Building)))/100
 		} else {
-			upkeep += tool.Upkeep
+			upkeep += tool.Upkeep * float64(BuildingLevel(*t))
 		}
 		if !a.Status[i].Active {
 			continue
@@ -53,6 +53,7 @@ func Step(w *World) *Analysis {
 			if w.Tech {
 				produced = 14
 			}
+			produced *= float64(BuildingLevel(*t))
 			goodsByFactory[i] = produced
 			goodsProduction += produced
 			addGoodsStock(w, i, "factory", produced)
@@ -73,18 +74,12 @@ func Step(w *World) *Analysis {
 		}
 	}
 	for _, g := range a.Groups {
-		capacity := 20
-		if g.Park {
-			capacity += 2
-		}
-		if g.Clinic {
-			capacity += 4
-		}
 		for _, i := range g.Buildings {
 			t := &w.Tiles[i]
 			if t.Building != "home" {
 				continue
 			}
+			capacity := HomeCapacity(w, a, i)
 			st := a.Status[i]
 			support := growthAccess[i]
 			severePoll := false
@@ -143,7 +138,7 @@ func Step(w *World) *Analysis {
 	roadSold := 0.0
 	for i, t := range w.Tiles {
 		if t.Building == "shop" && a.Status[i] != nil && a.Status[i].Active {
-			roadSold += deliverGoods(w, a, goods, i, math.Max(0, 3-goods.shopSales[i]), "shop", true, -1)
+			roadSold += deliverGoods(w, a, goods, i, math.Max(0, ShopDemand(t)-goods.shopSales[i]), "shop", true, -1)
 		}
 	}
 	sold := roadSold + railSold
@@ -245,6 +240,7 @@ func Step(w *World) *Analysis {
 		Space:            spaceRep,
 	}
 	AdvanceStorage(w, a.Utilities)
+	w.Last.Zones = StepZones(w)
 	avgPoll := 0.0
 	if pollution != nil {
 		avgPoll = round1((pollution.Air.CityAverage + pollution.Water.CityAverage + pollution.Soil.CityAverage + pollution.Noise.CityAverage) / 4)

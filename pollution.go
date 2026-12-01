@@ -116,7 +116,7 @@ func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
 	case "power":
 		return pollutionEmitter{air: 26 * cleanFactor, soil: 3.5 * cleanFactor, noise: 16, carbon: 28 * cleanFactor, radius: 7, sourceID: srcPower}
 	case "factory":
-		return pollutionEmitter{air: 22 * cleanFactor, water: 12 * cleanFactor, soil: 4.5 * cleanFactor, noise: 22, carbon: 20 * cleanFactor, radius: 6, sourceID: srcIndustry}
+		return pollutionEmitter{air: 22 * cleanFactor * float64(BuildingLevel(*t)), water: 12 * cleanFactor * float64(BuildingLevel(*t)), soil: 4.5 * cleanFactor * float64(BuildingLevel(*t)), noise: 22 * float64(BuildingLevel(*t)), carbon: 20 * cleanFactor * float64(BuildingLevel(*t)), radius: 6, sourceID: srcIndustry}
 	case "solar":
 		return pollutionEmitter{noise: 1, radius: 1, sourceID: srcSolar}
 	case "airport":
@@ -237,8 +237,15 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	soil := make([]float64, Count)
 	soilDep := make([]float64, Count)
 	noise := make([]float64, Count)
+	hasZones := false
+	for _, t := range w.Tiles {
+		if t.Zone != "" {
+			hasZones = true
+			break
+		}
+	}
 	var causeMask []uint32
-	if includeTileMap {
+	if includeTileMap || hasZones {
 		causeMask = make([]uint32, Count)
 	}
 
@@ -381,9 +388,10 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 			Label:  "Live modeled exposure (abstract index 0–100; carbon separate)",
 		},
 	}
-	if includeTileMap {
+	if includeTileMap || hasZones {
 		out.Tiles = make(map[int]TileExposure, 512)
-	} else {
+	}
+	if !includeTileMap {
 		out.homeMax = make([]float32, Count)
 		out.soilDep = soilDep
 	}
@@ -441,7 +449,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 		}
 
 		// Store tile exposure for buildings (>= 1) or visible overlay tiles (>= 5).
-		if includeTileMap && (maxV >= 5 || (t.Building != "" && maxV >= 1) || t.SoilPollution >= 1) {
+		if (includeTileMap && (maxV >= 5 || (t.Building != "" && maxV >= 1) || t.SoilPollution >= 1)) || t.Zone != "" {
 			rec := 0
 			rising := false
 			if t.SoilPollution > 0.1 {

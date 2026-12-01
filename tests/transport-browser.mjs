@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/home/hairizuan-tw/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome',args:['--no-sandbox']});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await resetServer(page.request);await page.goto(BASE_URL);
- const choose=async(g,t)=>{await page.locator(`[data-group=${g}]`).click();await page.locator(`[data-tool=${t}]`).click();};
+ const choose=async(g,t)=>{await page.locator(`[data-group="${g}"]`).click();await page.locator(`[data-tool=${t}]`).click();};
  const place=async(x,y)=>{await page.locator('#tile-x').fill(String(x));await page.locator('#tile-y').fill(String(y));await page.locator('#place').click();await settled(page);};
  for(let x=21;x<=35;x++)await place(x,64);
  for(const [t,x]of [['power',20],['water',21]]){await choose('Services',t);await place(x,63);}
- for(const [t,x]of [['factory',22],['farm',23],['home',24]]){await choose('Districts',t);await place(x,63);}
+ for(const [t,x]of [['factory',22],['farm',23],['home',24]]){await choose('Direct build',t);await place(x,63);}
  await choose('Rail','rail');for(let x=25;x<=35;x++)await place(x,66);await choose('Rail','stationRail');await place(25,65);await place(35,65);await page.locator('#step').click();await settled(page);await page.locator('[data-show-line]').click();
  await choose('Tools','inspect');await place(25,65);assert.match(await page.locator('#inspector').innerText(),/Passenger service: 1 vehicle ·/);
  await page.locator('#tile-x').fill('30');await page.locator('#tile-y').fill('66');await page.locator('#go').click();

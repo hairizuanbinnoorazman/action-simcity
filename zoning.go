@@ -1,0 +1,628 @@
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+var zoneBuildings = map[Key]Key{"residential": "home", "commercial": "shop", "industrial": "factory"}
+
+func BuildingLevel(t Tile) int          { return maxInt(1, t.Level) }
+func BuildingJobs(w *World, t Tile) int { return JobCount(w, string(t.Building)) * BuildingLevel(t) }
+func ShopDemand(t Tile) float64         { return 3 * float64(BuildingLevel(t)) }
+func HomeCapacity(w *World, a *Analysis, i int) int {
+	capacity := 20 * BuildingLevel(w.Tiles[i])
+	if s := a.Status[i]; s != nil && s.Component >= 0 {
+		g := a.Groups[s.Component]
+		if g.Park {
+			capacity += 2 * BuildingLevel(w.Tiles[i])
+		}
+		if g.Clinic {
+			capacity += 4 * BuildingLevel(w.Tiles[i])
+		}
+	}
+	return capacity
+}
+func clearZone(t *Tile) {
+	t.Zone = ""
+	t.Density = 0
+	t.ZoneBuild = 0
+	t.ZoneTarget = 0
+	t.ZoneStress = 0
+	t.ZoneAge = 0
+	t.ZoneHold = ""
+	t.ZoneChecked = 0
+	t.Abandoned = false
+}
+func PaintZone(w *World, x, y int, kind string, density int) Result {
+	if x < 0 || x >= Size || y < 0 || y >= Size {
+		return failure("Choose a map tile.")
+	}
+	i := y*Size + x
+	t := &w.Tiles[i]
+	if kind == "dezone" {
+		if t.Zone == "" {
+			return failure("No zoning here.")
+		}
+		if t.Abandoned {
+			return failure("Restore or bulldoze the abandoned building before removing its zoning.")
+		}
+		clearZone(t)
+		return success("Zoning removed; existing buildings and residents remain. Pending development cancelled.")
+	}
+	zone := Key(catalog.Tools[kind].Field)
+	building, ok := zoneBuildings[zone]
+	if !ok || density < 1 || density > 3 {
+		return failure("Choose residential, commercial or industrial zoning and a density limit from 1 to 3.")
+	}
+	if t.Terrain != "land" || t.Road != "" || t.PartOf > 0 || (t.Track != "" && t.Track != "metro") || t.Surface != "" {
+		return failure("Zone clear dry land; remove roads, surface rail or landscaping first.")
+	}
+	if t.Building != "" && t.Building != building {
+		return failure("Existing land use differs. Bulldoze the building before rezoning.")
+	}
+	if t.Building != "" && BuildingLevel(*t) > density {
+		return failure("Density limit is below the existing building. Clear it before lowering the limit.")
+	}
+	if t.Zone == zone && t.Density == density {
+		return failure("Already zoned at this density limit.")
+	}
+	cost := catalog.Tools[kind].Cost
+	if w.Money < cost {
+		return failure(fmt.Sprintf("Zoning costs $%.0f per tile.", cost))
+	}
+	w.Money -= cost
+	if t.Zone != zone {
+		clearZone(t)
+	}
+	t.Zone = zone
+	t.Density = density
+	if t.Building != "" && t.Level == 0 {
+		t.Level = 1
+	}
+	if t.ZoneTarget > density {
+		t.ZoneBuild = 0
+		t.ZoneTarget = 0
+	}
+
+	message := fmt.Sprintf("%s zoning, density limit %d. Private construction needs demand, access and projected utilities; no building is created yet.", zone, density)
+	frontage := false
+	for _, j := range Adjacent(i) {
+		if Front(w.Tiles[j].Road) {
+			frontage = true
+			break
+		}
+	}
+	if !frontage {
+		message += " No local road frontage: this parcel stays vacant until a local road is added."
+	}
+	return success(message)
+}
+
+type ZoneDemand struct {
+	Residential int `json:"residential"`
+	Commercial  int `json:"commercial"`
+	Industrial  int `json:"industrial"`
+}
+
+func (d ZoneDemand) forUse(k Key) int {
+	switch k {
+	case "residential":
+		return d.Residential
+	case "commercial":
+		return d.Commercial
+	case "industrial":
+		return d.Industrial
+	}
+	return 0
+}
+
+type ZoneParcel struct {
+	Tile         int     `json:"tile"`
+	Reason       string  `json:"reason"`
+	LandValue    float64 `json:"landValue"`
+	LastCheck    string  `json:"lastCheck,omitempty"`
+	CheckedMonth int     `json:"checkedMonth,omitempty"`
+}
+type ZoneAnalysis struct {
+	Demand  ZoneDemand   `json:"demand"`
+	Parcels []ZoneParcel `json:"parcels"`
+	Counts  map[Key]int  `json:"counts"`
+}
+type ZoneEvent struct {
+	Tile   int    `json:"tile"`
+	Action string `json:"action"`
+	Level  int    `json:"level"`
+}
+type ZoneReport struct {
+	Started           int         `json:"started"`
+	Completed         int         `json:"completed"`
+	Upgraded          int         `json:"upgraded"`
+	Abandoned         int         `json:"abandoned"`
+	Recovered         int         `json:"recovered"`
+	PrivateInvestment float64     `json:"privateInvestment"`
+	Events            []ZoneEvent `json:"events"`
+}
+
+func zoneDemand(w *World, a *Analysis) ZoneDemand {
+	homes, shops, factories, plannedJobs := 0, 0, 0, 0
+	residentialParcels := 0
+	for _, t := range w.Tiles {
+		if t.Zone == "residential" {
+			residentialParcels++
+		}
+		level := BuildingLevel(t)
+		if t.ZoneTarget > 0 {
+			level = t.ZoneTarget
+		}
+		if t.Abandoned {
+			continue
+		}
+		kind := t.Building
+		if t.ZoneTarget > 0 {
+			kind = zoneBuildings[t.Zone]
+			plannedJobs += JobCount(w, string(kind)) * (t.ZoneTarget - maxInt(0, t.Level))
+		}
+		switch kind {
+		case "home":
+			homes += 20 * level
+		case "shop":
+			shops += level
+		case "factory":
+			factories += level
+		}
+	}
+	residential := maxInt(0, int(math.Ceil(float64(2*(a.Jobs+plannedJobs)+20-homes)/20)))
+	desiredShops := int(math.Ceil(float64(a.Population) / 40))
+	if residentialParcels > 0 || homes > 0 {
+		desiredShops = maxInt(1, desiredShops)
+	}
+	desiredFactories := maxInt(1, int(math.Ceil(float64(shops)*3/10)))
+	nonIndustry := maxInt(0, a.Jobs-factories*24)
+	desiredFactories = maxInt(desiredFactories, int(math.Ceil(float64(a.Workforce+8-nonIndustry)/24)))
+	return ZoneDemand{residential, maxInt(0, desiredShops-shops), maxInt(0, desiredFactories-factories)}
+}
+func zoneFront(w *World, a *Analysis, i int) int {
+	for _, j := range Adjacent(i) {
+		if Front(w.Tiles[j].Road) {
+			return a.RoadLabels[j]
+		}
+	}
+	return -1
+}
+func zoneLandValue(w *World, a *Analysis, i int) float64 {
+	value := 50.0
+	if c := zoneFront(w, a, i); c >= 0 {
+		if a.Groups[c].Park {
+			value += 15
+		}
+		if a.Groups[c].Clinic {
+			value += 10
+		}
+	}
+	if a.Pollution != nil {
+		p := a.Pollution.Tiles[i]
+		value -= math.Max(math.Max(p.Air, p.Water), math.Max(p.Noise, p.Soil)) * .5
+	}
+	return math.Max(0, math.Min(100, value))
+}
+func zoneBasicReason(w *World, a *Analysis, i, target int) string {
+	t := w.Tiles[i]
+	if t.Terrain != "land" || t.Road != "" || t.PartOf > 0 || (t.Track != "" && t.Track != "metro") || t.Surface != "" {
+		return "Clear dry land is required."
+	}
+	if maxSlopeAt(w, i) > 1 {
+		return "Foundation slope exceeds one level; grade the parcel."
+	}
+	component := zoneFront(w, a, i)
+	if component < 0 {
+		return "No local road frontage. Expressways and ramps do not provide property access."
+	}
+	if t.Zone == "residential" {
+		if t.Abandoned && a.Jobs <= a.Workforce {
+			return "No vacant jobs for returning residents; restore employment demand."
+		}
+		if w.Tax > 18 {
+			return "Residential tax above 18% deters development."
+		}
+		if w.Food < math.Max(1, float64(a.Population)*.12) {
+			return "Food supply is too low for new housing."
+		}
+		if w.UnrestStage == "riot" || w.UnrestStage == "strike" {
+			return "Civil unrest has paused private housing investment."
+		}
+		if zoneLandValue(w, a, i) < 25 {
+			return "Pollution makes this housing site undesirable."
+		}
+	}
+	if t.Zone == "industrial" && !a.Groups[component].External {
+		hasBuyer := false
+		for _, b := range a.Groups[component].Buildings {
+			if w.Tiles[b].Building == "shop" || w.Tiles[b].Building == "cargoPort" || w.Tiles[b].Building == "cargoAirport" {
+				hasBuyer = true
+				break
+			}
+		}
+		if !hasBuyer {
+			return "Industry needs an outside road or a connected shop/cargo gateway market."
+		}
+	}
+	if target > 1 {
+		if w.Population < 80 {
+			return "Density 2 needs at least 80 city residents."
+		}
+		if t.ZoneAge < 6 {
+			return "Building must operate for six months before upgrading."
+		}
+		if t.Zone == "residential" && t.Pop < int(math.Ceil(float64(HomeCapacity(w, a, i))*.8)) {
+			return "Housing occupancy is below 80%; fill existing homes first."
+		}
+		if t.Zone != "industrial" && zoneLandValue(w, a, i) < 60 {
+			return "Higher density needs land value 60: add parks/clinic access and reduce pollution."
+		}
+	}
+	if target > 2 {
+		if w.Population < 200 {
+			return "Density 3 needs at least 200 city residents."
+		}
+		if t.Zone == "industrial" && !w.Tech {
+			return "Density 3 industry needs advanced manufacturing research."
+		}
+		g := a.Groups[component]
+		school := false
+		for _, b := range g.Buildings {
+			if w.Tiles[b].Building != "school" || !a.Status[b].Active || CivicFunding(w, "school") < 50 || w.Last.Civic == nil {
+				continue
+			}
+			for _, f := range w.Last.Civic.Facilities {
+				if f.I == b && f.Active && f.Staffing >= .5 && f.Load > 0 {
+					school = true
+					break
+				}
+			}
+			if school {
+				break
+			}
+		}
+		if !school || !g.Clinic {
+			return "Density 3 needs a clinic and a school on this road district with at least 50% funding/staffing and students in the completed month."
+		}
+	}
+	return ""
+}
+func AnalyzeZones(w *World, a *Analysis) *ZoneAnalysis {
+	hasZones := false
+	for _, t := range w.Tiles {
+		if t.Zone != "" {
+			hasZones = true
+			break
+		}
+	}
+	if !hasZones {
+		return nil
+	}
+	out := &ZoneAnalysis{Demand: zoneDemand(w, a), Counts: map[Key]int{}, Parcels: []ZoneParcel{}}
+	for i, t := range w.Tiles {
+		if t.Zone == "" {
+			continue
+		}
+		out.Counts[t.Zone]++
+		target := maxInt(1, t.Level+1)
+		if t.ZoneTarget > 0 {
+			target = t.ZoneTarget
+		}
+		reason := zoneBasicReason(w, a, i, target)
+		switch {
+		case t.Abandoned:
+			reason = "Abandoned: restore services and reachable jobs/goods for two development checks to recover."
+		case t.Building != "" && t.Level >= t.Density && t.ZoneBuild == 0:
+			reason = "Developed at the permitted density limit."
+		case reason != "":
+		case t.ZoneHold != "":
+			reason = fmt.Sprintf("Awaiting the next monthly approval check. Last check M%d: %s", t.ZoneChecked, t.ZoneHold)
+		case t.ZoneBuild > 0:
+			reason = fmt.Sprintf("Private construction to density %d: %d supported month(s) remaining. Capacity is rechecked monthly.", t.ZoneTarget, t.ZoneBuild)
+		case out.Demand.forUse(t.Zone) <= 0:
+			reason = "No additional building-level demand; existing and committed capacity already covers the market."
+		default:
+			reason = "Demand exists, but development is unapproved. Advance a month for the jobs/goods and projected utility-capacity check."
+		}
+		out.Parcels = append(out.Parcels, ZoneParcel{i, reason, zoneLandValue(w, a, i), t.ZoneHold, t.ZoneChecked})
+	}
+	if len(out.Parcels) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Projections include all committed construction and protect every currently
+// operational building. They never reserve real jobs, residents or utility stock.
+func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, string) {
+	probe := w.Clone()
+	for i := range probe.Tiles {
+		t := &probe.Tiles[i]
+		next := t.ZoneTarget
+		if i == at {
+			next = target
+		}
+		if next == 0 {
+			continue
+		}
+		t.Building = zoneBuildings[t.Zone]
+		t.Level = next
+		t.Abandoned = false
+		if t.Building == "home" {
+			capacity := 20 * next
+			if c := zoneFront(w, a, i); c >= 0 {
+				if a.Groups[c].Park {
+					capacity += 2 * next
+				}
+				if a.Groups[c].Clinic {
+					capacity += 4 * next
+				}
+			}
+			t.Pop = maxInt(t.Pop, capacity)
+		}
+	}
+	p := analyzeInternal(probe, false)
+	st := p.Status[at]
+	if st == nil || !st.Active {
+		if st != nil {
+			return nil, nil, fmt.Sprintf("Projected utilities: %s Power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed.", st.Reason, st.PowerDelivered, st.PowerDemand, st.WaterDelivered, st.WaterDemand, st.SewageTreated, st.SewageDemand)
+		}
+		return nil, nil, "Projected building has no supplied road access."
+	}
+	for i, t := range w.Tiles {
+		if t.ZoneBuild > 0 {
+			if status := p.Status[i]; status == nil || !status.Active {
+				if status != nil {
+					return nil, nil, fmt.Sprintf("Projected utilities cannot support committed construction at (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%Size, i/Size, status.PowerDelivered, status.PowerDemand, status.WaterDelivered, status.WaterDemand, status.SewageTreated, status.SewageDemand)
+				}
+				return nil, nil, fmt.Sprintf("Committed construction at (%d, %d) has no supplied road access.", i%Size, i/Size)
+			}
+		}
+	}
+	for i := range w.Tiles {
+		old := a.Status[i]
+		if old != nil && old.Active && !w.Tiles[i].Abandoned {
+			now := p.Status[i]
+			if now == nil {
+				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d).", i%Size, i/Size)
+			}
+			if !now.Active {
+				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%Size, i/Size, now.PowerDelivered, now.PowerDemand, now.WaterDelivered, now.WaterDemand, now.SewageTreated, now.SewageDemand)
+			}
+		}
+	}
+	return probe, p, ""
+}
+func zoneAccessReason(probe *World, p *Analysis, i int) string {
+	t := probe.Tiles[i]
+	if t.Zone == "residential" {
+		jobs := make([]int, len(p.Groups))
+		for j, g := range p.Groups {
+			jobs[j] = g.Jobs
+		}
+		for _, mode := range []string{"car", "walk"} {
+			tree := makeRouteTree(probe, p, mode, jobs)
+			for _, f := range Adjacent(i) {
+				if Front(probe.Tiles[f].Road) && finite(tree.distance[f]) {
+					return ""
+				}
+			}
+		}
+		return "No operational jobs reachable by roads or passenger transit."
+	}
+	if t.Zone == "commercial" {
+		router := newGoodsRouter(probe)
+		if origin, _, _ := router.nearest(p, i, "shop", -1); origin >= 0 {
+			return ""
+		}
+		c := p.Status[i].Component
+		for _, b := range p.Groups[c].Buildings {
+			if probe.Tiles[b].Building == "factory" && p.Status[b].Active {
+				return ""
+			}
+		}
+		if probe.Goods > locatedGoods(probe)+1e-7 {
+			return ""
+		}
+		return "No reachable factory or recorded goods stock to supply commerce."
+	}
+	return ""
+}
+func StepZones(w *World) *ZoneReport {
+	hasZones := false
+	for _, t := range w.Tiles {
+		if t.Zone != "" {
+			hasZones = true
+			break
+		}
+	}
+	if !hasZones {
+		return nil
+	}
+	r := &ZoneReport{Events: []ZoneEvent{}}
+	a := analyzeInternal(w, false)
+	event := func(i int, action string) {
+		if len(r.Events) < 120 {
+			r.Events = append(r.Events, ZoneEvent{i, action, w.Tiles[i].Level})
+		}
+	}
+	// Existing buildings lose support gradually; occupied housing is never erased.
+	for i := range w.Tiles {
+		t := &w.Tiles[i]
+		if t.Zone == "" || t.Building == "" {
+			continue
+		}
+		supported := a.Status[i] != nil && a.Status[i].Active
+		if t.Abandoned {
+			continue
+		}
+		if t.Building == "shop" && w.Last.Goods != nil && w.Last.Goods.UnmetBySite[i] > 0 {
+			supported = false
+		}
+		if t.Building == "home" && t.Pop == 0 {
+			supported = false
+		}
+		if supported {
+			t.ZoneStress = 0
+			t.ZoneAge++
+		} else {
+			t.ZoneStress = minInt(6, t.ZoneStress+1)
+			t.ZoneAge = 0
+		}
+		if t.ZoneStress >= 6 && (t.Building != "home" || t.Pop == 0) {
+			t.Abandoned = true
+			t.ZoneBuild = 0
+			t.ZoneTarget = 0
+			t.ZoneAge = 0
+			r.Abandoned++
+			event(i, "abandoned")
+		}
+	}
+	// Reanalyze only if abandonment changed actual jobs/service eligibility.
+	if r.Abandoned > 0 {
+		a = analyzeInternal(w, false)
+	}
+	demand := zoneDemand(w, a)
+	checks, starts := 0, 0
+	cursor := w.ZoneCursor
+	for n := 0; n < Count; n++ {
+		i := (cursor + n) % Count
+		t := &w.Tiles[i]
+		if t.Zone == "" {
+			continue
+		}
+		target := 1
+		if t.Building != "" {
+			target = BuildingLevel(*t) + 1
+		}
+		if t.ZoneTarget > 0 {
+			target = t.ZoneTarget
+		}
+		if t.Abandoned {
+			target = BuildingLevel(*t)
+		}
+		if t.Building != "" && !t.Abandoned && t.ZoneBuild == 0 && target > t.Density {
+			continue
+		}
+		if t.ZoneBuild == 0 && !t.Abandoned && (starts >= 4 || demand.forUse(t.Zone) <= 0) {
+			continue
+		}
+		reason := zoneBasicReason(w, a, i, target)
+		if t.Abandoned {
+			reason = zoneBasicReason(w, a, i, 1)
+		}
+		if reason != "" {
+			t.ZoneHold = reason
+			t.ZoneChecked = w.Month
+			if t.Abandoned {
+				t.ZoneAge = 0
+			}
+			continue
+		}
+		if checks >= 12 {
+			continue
+		}
+		checks++
+		w.ZoneCursor = (i + 1) % Count
+		probe, p, reason := zoneProjection(w, a, i, target)
+		if reason == "" {
+			reason = zoneAccessReason(probe, p, i)
+		}
+		t.ZoneChecked = w.Month
+		t.ZoneHold = reason
+		if reason != "" {
+			if t.Abandoned {
+				t.ZoneAge = 0
+			}
+			continue
+		}
+		if t.Abandoned {
+			t.ZoneAge++
+			if t.ZoneAge >= 2 {
+				t.Abandoned = false
+				t.ZoneStress = 0
+				t.ZoneAge = 0
+				r.Recovered++
+				event(i, "recovered")
+				a = analyzeInternal(w, false)
+				demand = zoneDemand(w, a)
+			}
+			continue
+		}
+		if t.ZoneBuild == 0 {
+			t.ZoneTarget = target
+			t.ZoneBuild = 2
+			starts++
+			r.Started++
+			event(i, "started")
+			demand = zoneDemand(w, a)
+			continue
+		}
+		t.ZoneBuild--
+		if t.ZoneBuild > 0 {
+			continue
+		}
+		oldLevel := t.Level
+		t.Building = zoneBuildings[t.Zone]
+		t.Level = t.ZoneTarget
+		t.ZoneTarget = 0
+		t.ZoneAge = 0
+		t.ZoneStress = 0
+		r.PrivateInvestment += catalog.Tools[string(t.Building)].Cost * float64(t.Level-oldLevel)
+		if oldLevel == 0 {
+			r.Completed++
+			event(i, "completed")
+		} else {
+			r.Upgraded++
+			event(i, "upgraded")
+		}
+		a = analyzeInternal(w, false)
+		demand = zoneDemand(w, a)
+	}
+	return r
+}
+func validateZoning(w *World) error {
+	if r := w.Last.Zones; r != nil {
+		if r.Started < 0 || r.Started > 4 || r.Completed < 0 || r.Completed > 12 || r.Upgraded < 0 || r.Upgraded > 12 || r.Abandoned < 0 || r.Abandoned > Count || r.Recovered < 0 || r.Recovered > 12 || !finite(r.PrivateInvestment) || r.PrivateInvestment < 0 || r.PrivateInvestment > 1e12 || len(r.Events) > 120 {
+			return fmt.Errorf("invalid zoning report")
+		}
+		for _, e := range r.Events {
+			if !validTile(e.Tile) || e.Level < 0 || e.Level > 3 {
+				return fmt.Errorf("invalid zoning event")
+			}
+			switch e.Action {
+			case "started", "completed", "upgraded", "abandoned", "recovered":
+			default:
+				return fmt.Errorf("invalid zoning event action")
+			}
+		}
+	}
+	if w.ZoneCursor < 0 || w.ZoneCursor >= Count {
+		return fmt.Errorf("invalid zoning cursor")
+	}
+	for _, t := range w.Tiles {
+		if t.Level < 0 || t.Level > 3 || t.ZoneBuild < 0 || t.ZoneBuild > 2 || t.ZoneTarget < 0 || t.ZoneTarget > 3 || t.ZoneStress < 0 || t.ZoneStress > 6 || t.ZoneAge < 0 || t.ZoneAge > 100000001 || len(t.ZoneHold) > 700 || t.ZoneChecked < 0 || t.ZoneChecked > w.Month {
+			return fmt.Errorf("invalid parcel development")
+		}
+		if t.Level > 0 && t.Building != "home" && t.Building != "shop" && t.Building != "factory" {
+			return fmt.Errorf("density on non-zoned building type")
+		}
+		if t.Zone == "" {
+			if t.Density != 0 || t.ZoneBuild != 0 || t.ZoneTarget != 0 || t.Abandoned || t.ZoneAge != 0 || t.ZoneStress != 0 || t.ZoneHold != "" || t.ZoneChecked != 0 {
+				return fmt.Errorf("development without zoning")
+			}
+			continue
+		}
+		building, ok := zoneBuildings[t.Zone]
+		if !ok || t.Density < 1 || t.Density > 3 || t.Level > t.Density || t.Terrain != "land" || t.Road != "" || t.PartOf > 0 || (t.Track != "" && t.Track != "metro") || t.Surface != "" || (t.Building != "" && t.Building != building) {
+			return fmt.Errorf("invalid zoned parcel")
+		}
+		if t.Building != "" && t.Level == 0 || t.Building == "" && t.Level != 0 || t.Abandoned && (t.Building == "" || t.Pop > 0) || t.ZoneTarget > t.Density || (t.ZoneBuild == 0) != (t.ZoneTarget == 0) || t.ZoneTarget > 0 && t.ZoneTarget != t.Level+1 {
+			return fmt.Errorf("inconsistent parcel development")
+		}
+	}
+	return nil
+}

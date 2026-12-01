@@ -217,6 +217,9 @@ func ValidateWorld(w *World) error {
 			BundleRoad(t)
 		}
 	}
+	if err := validateZoning(w); err != nil {
+		return err
+	}
 	if err := validateGoodsReport(w.Last.Goods); err != nil {
 		return err
 	}

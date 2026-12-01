@@ -34,6 +34,16 @@ func (k *Key) UnmarshalJSON(b []byte) error {
 }
 
 type Tile struct {
+	Zone          Key     `json:"zone,omitempty"`
+	Density       int     `json:"density,omitempty"`
+	Level         int     `json:"level,omitempty"`
+	ZoneBuild     int     `json:"zoneBuild,omitempty"`
+	ZoneTarget    int     `json:"zoneTarget,omitempty"`
+	ZoneStress    int     `json:"zoneStress,omitempty"`
+	ZoneAge       int     `json:"zoneAge,omitempty"`
+	ZoneHold      string  `json:"zoneHold,omitempty"`
+	ZoneChecked   int     `json:"zoneChecked,omitempty"`
+	Abandoned     bool    `json:"abandoned,omitempty"`
 	CargoGoods    float64 `json:"cargoGoods,omitempty"`
 	Terrain       string  `json:"terrain"`
 	Road          Key     `json:"road"`
@@ -73,6 +83,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	Zones            *ZoneReport      `json:"zones,omitempty"`
 	Goods            *GoodsReport     `json:"goodsLogistics,omitempty"`
 	Freight          *FreightReport   `json:"freight,omitempty"`
 	Migration        *MigrationReport `json:"populationChange,omitempty"`
@@ -95,6 +106,7 @@ type Last struct {
 	Space            *SpaceReport     `json:"space,omitempty"`
 }
 type World struct {
+	ZoneCursor           int                   `json:"zoneCursor,omitempty"`
 	GoodsImports         []GoodsImport         `json:"goodsImports,omitempty"`
 	NextGoodsImportID    int                   `json:"nextGoodsImportId,omitempty"`
 	GoodsStocks          []GoodsStock          `json:"goodsStocks,omitempty"`
@@ -344,13 +356,20 @@ type Result struct {
 
 func success(s string) Result { return Result{true, s} }
 func failure(s string) Result { return Result{false, s} }
-func Build(w *World, x, y int, kind string) Result {
+func Build(w *World, x, y int, kind string, density ...int) Result {
 	def, ok := catalog.Tools[kind]
 	if !ok || kind == "inspect" || x < 0 || y < 0 || x >= Size || y >= Size {
 		return failure("Choose a valid tile and construction tool.")
 	}
 	if def.Kind == "terrain" || def.Kind == "landscape" {
 		return ApplyTerrain(w, x, y, 0, kind, 0)
+	}
+	if def.Kind == "zone" || def.Kind == "dezone" {
+		limit := 1
+		if len(density) > 0 && density[0] != 0 {
+			limit = density[0]
+		}
+		return PaintZone(w, x, y, kind, limit)
 	}
 	idx := y*Size + x
 	t := &w.Tiles[idx]
@@ -404,6 +423,14 @@ func Build(w *World, x, y int, kind string) Result {
 			detachGoodsStock(w, anchor)
 			w.Population = maxInt(0, w.Population-at.Pop)
 			at.Building = ""
+			at.Level = 0
+			at.ZoneBuild = 0
+			at.ZoneTarget = 0
+			at.ZoneAge = 0
+			at.ZoneStress = 0
+			at.Abandoned = false
+			at.ZoneHold = ""
+			at.ZoneChecked = 0
 			at.Pop = 0
 			at.Energy = 0
 			at.StoredWater = 0
@@ -562,6 +589,7 @@ func Build(w *World, x, y int, kind string) Result {
 	w.Money -= cost
 	switch def.Kind {
 	case "road":
+		clearZone(t)
 		t.Road = Key(kind)
 		t.Surface = ""
 		if Front(Key(kind)) {
@@ -573,6 +601,7 @@ func Build(w *World, x, y int, kind string) Result {
 	case "track":
 		t.Track = Key(kind)
 		if kind != "metro" {
+			clearZone(t)
 			t.Surface = ""
 		}
 		if t.Terrain == "water" && kind != "metro" {
@@ -580,6 +609,8 @@ func Build(w *World, x, y int, kind string) Result {
 		}
 	default:
 		fw, fh := ToolFootprint(kind)
+		clearZone(t)
+		t.Level = 0
 		t.Building = Key(kind)
 		t.Surface = ""
 		for dy := 0; dy < fh; dy++ {
@@ -588,6 +619,7 @@ func Build(w *World, x, y int, kind string) Result {
 					continue
 				}
 				ci := (y+dy)*Size + (x + dx)
+				clearZone(&w.Tiles[ci])
 				w.Tiles[ci].PartOf = idx + 1
 				w.Tiles[ci].Surface = ""
 			}
@@ -651,6 +683,7 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
+	Zones      *ZoneAnalysis      `json:"zones,omitempty"`
 	Highways   *HighwayAnalysis   `json:"highways,omitempty"`
 	Freight    *FreightAnalysis   `json:"freight,omitempty"`
 	Workforce  int                `json:"workforce"`
@@ -780,7 +813,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 			continue
 		}
 		st.UtilityService = a.Utilities.Services[i]
-		st.Active = st.Road && st.Power && st.Water && st.Sewer
+		st.Active = st.Road && st.Power && st.Water && st.Sewer && !w.Tiles[i].Abandoned
 		if !st.Road {
 			adjHighway := false
 			for _, nb := range BuildingAdjacent(w, i) {
@@ -832,6 +865,8 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 			} else {
 				st.Reason = strings.Join(missing, "; ")
 			}
+		} else if w.Tiles[i].Abandoned {
+			st.Reason = "Abandoned; restore services and allow two monthly development checks."
 		} else {
 			st.Reason = "Operational"
 		}
@@ -861,7 +896,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		}
 		if st.Active {
 			g := &a.Groups[st.Component]
-			g.Jobs += JobCount(w, kind)
+			g.Jobs += BuildingJobs(w, w.Tiles[i])
 			if kind == "park" {
 				g.Park = true
 			}
@@ -871,7 +906,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 			if kind == "busDepot" {
 				g.BusDepot = true
 			}
-			a.Jobs += JobCount(w, kind)
+			a.Jobs += BuildingJobs(w, w.Tiles[i])
 		}
 	}
 
@@ -1035,6 +1070,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
 	a.Tourism = AnalyzeTourism(w, a)
 	a.Space = AnalyzeSpace(w, a)
+	a.Zones = AnalyzeZones(w, a)
 	a.Freight = AnalyzeFreight(w, a)
 	if fullSnapshot {
 		a.Highways = AnalyzeHighways(w)

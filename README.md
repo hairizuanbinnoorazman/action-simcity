@@ -56,7 +56,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
 | Located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no persistent road cargo queues or congestion yet |
 | Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
-| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Food remains shared; monthly cohorts and no household wage/rent model |
+| Painted R/C/I zoning, demand-led delayed private construction, density limits/upgrades, utility forecasts and abandonment/recovery; housing, reachable employment and production | Aggregate developer demand, reference private construction values and city-paid building upkeep; no private finance/material construction chain or wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
 | Separate Air, Water, persistent Soil and Noise pollution meters (citywide average + worst hotspots), separate Carbon accounting, map overlays and clean-air/remediation mitigation | Abstract 0–100 indexes rather than calibrated physical AQI/dB/chemical concentrations |
 | Reconciled labor/sector employment dashboard (working-age, labor force, not-in-labor-force, students, retired, vacancies, skill mismatch), resentment index with named causes, protest → strike → riot escalation and training/relief policies | Aggregate demographic ratios and deterministic unrest thresholds rather than individual citizen agents |
@@ -93,6 +93,9 @@ Imports in **Strategy** are paid on order and arrive at the selected outside roa
 
 Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; persistent road queues/congestion, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
 
+
+**Zoning** is the main residential/commercial/industrial workflow. Place power/water and a farm (**Food**), paint all three zone types beside local roads, then advance months. Private approval checks demand, jobs/goods, environmental suitability and projected utilities without interrupting existing customers. Construction takes two supported months after approval. Set a density limit and brush size; City guide and tile inspection explain demand, construction, last approval checks, upgrades and abandonment. Density 2/3 require population, maturity and services; high zoning does not instantly create towers. Removing zoning retains occupied buildings; demolition leaves zoning for later redevelopment. **Direct build (legacy)** preserves manual home/shop/factory tools and old cities. See [world and zoning](features/02-world-and-building.md) for precise gates and prototype limits.
+
 ## Verification
 
 ```sh
@@ -114,6 +117,7 @@ go run . -listen 127.0.0.1:18080 -data /tmp/civic-frontier-qa
 # In another terminal:
 npm ci
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:zoning-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:commute-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
@@ -134,6 +138,7 @@ See [verification evidence](reports/verification.md) and the [fresh Go-backend p
 
 ## Source
 
+- `zoning.go`: painted R/C/I, committed private construction, demand/density, projected utility protection and abandonment/recovery.
 - `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`, `migration.go`: core native simulation.
 - `goods.go`, `goods_imports.go`, `freight.go`: located inventory, connected road delivery, paid gateway imports and conserved railway freight.
 - `pollution.go`, `labor.go`, `tourism.go`, `airseaspace.go`, `landscaping.go`: pollution meters/overlays, labor/resentment/unrest, tourism/venues/events, maritime/aviation/space sector, and terrain grading/landscaping.

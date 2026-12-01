@@ -47,6 +47,7 @@ type Placement struct {
 	Tool string `json:"tool"`
 }
 type Command struct {
+	Density          int             `json:"density,omitempty"`
 	Type             string          `json:"type"`
 	RequestID        string          `json:"requestId"`
 	ExpectedRevision *uint64         `json:"expectedRevision,omitempty"`
@@ -268,11 +269,27 @@ func (e *Engine) execute(cmd Command) commandReply {
 			return reply(failure("Build batch must contain 1–512 tiles."), 400)
 		}
 		built, skipped := 0, 0
+		allZones, allDezones, noFrontage := true, true, 0
 		first := ""
 		for _, p := range cmd.Placements {
-			r := Build(next, p.X, p.Y, p.Tool)
+			kind := catalog.Tools[p.Tool].Kind
+			allZones = allZones && kind == "zone"
+			allDezones = allDezones && kind == "dezone"
+			r := Build(next, p.X, p.Y, p.Tool, cmd.Density)
 			if r.OK {
 				built++
+				if kind == "zone" {
+					front := false
+					for _, nb := range Adjacent(p.Y*Size + p.X) {
+						if Front(next.Tiles[nb].Road) {
+							front = true
+							break
+						}
+					}
+					if !front {
+						noFrontage++
+					}
+				}
 				result = r
 			} else {
 				skipped++
@@ -282,13 +299,27 @@ func (e *Engine) execute(cmd Command) commandReply {
 			}
 		}
 		if built == 0 {
-			result = failure(first)
-		} else if len(cmd.Placements) > 1 {
-			if skipped == 0 {
-				result = success(fmt.Sprintf("Built %d tiles.", built))
+			if (allZones || allDezones) && len(cmd.Placements) > 1 {
+				result = failure(fmt.Sprintf("No zoning changed (%d skipped; example: %s).", skipped, first))
 			} else {
-				result = success(fmt.Sprintf("Built %d tiles (%d skipped).", built, skipped))
+				result = failure(first)
 			}
+		} else if len(cmd.Placements) > 1 {
+			verb := "Built"
+			if allZones {
+				verb = "Zoned"
+			}
+			if allDezones {
+				verb = "Removed zoning from"
+			}
+			message := fmt.Sprintf("%s %d tiles.", verb, built)
+			if skipped > 0 {
+				message = fmt.Sprintf("%s %d tiles (%d skipped; example: %s).", verb, built, skipped, first)
+			}
+			if noFrontage > 0 {
+				message += fmt.Sprintf(" %d zoned parcel(s) have no local road frontage and stay vacant until connected.", noFrontage)
+			}
+			result = success(message)
 		}
 	case "step":
 		started := time.Now()

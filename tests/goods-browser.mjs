@@ -12,7 +12,7 @@ try{
  const step=async()=>{await page.locator('#step').click();await settled(page);};
  const snap=()=>page.evaluate(()=>window.citySnapshot());
  for(let x=21;x<=30;x++)await place(x,64);
- for(const [group,tool,x]of [['Services','power',18],['Services','water',19],['Districts','shop',26]]){await choose(group,tool);await place(x,63);}
+ for(const [group,tool,x]of [['Services','power',18],['Services','water',19],['Direct build','shop',26]]){await choose(group,tool);await place(x,63);}
  await page.locator('[data-panel=strategy]').click();
  const money=(await snap()).money;
  await page.locator('#goods-gateway').selectOption(String(64*128));await page.locator('#goods-amount').fill('12');
@@ -22,7 +22,7 @@ try{
  await page.locator('#save').click();await settled(page);const saved=await snap();
  await step();w=await snap();assert.equal(w.last.goodsLogistics.imported,12);assert.equal(w.goodsImports[0].status,'delivered');
  await page.locator('#load').click();await settled(page);w=await snap();assert.deepEqual(w.goodsStocks,saved.goodsStocks);assert.deepEqual(w.goodsImports,saved.goodsImports);
- await choose('Districts','factory');await place(23,63);
+ await choose('Direct build','factory');await place(23,63);
  await choose('Tools','bulldoze');await place(22,64);await step();w=await snap();
  assert.equal(w.last.goodsLogistics.imported,12);assert.equal(w.last.goodsLogistics.movements.length,1);assert.equal(w.last.goodsLogistics.movements[0].from,63*128+23,'island shop must draw from its real factory, not stranded border stock');
  await page.locator('[data-panel=guide]').click();assert.match(await page.locator('#panel-content').innerText(),/Goods origins & road deliveries/);

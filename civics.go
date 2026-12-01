@@ -370,6 +370,14 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 		} else if t.Fire >= 3 {
 			report.Displaced += t.Pop
 			t.Building = ""
+			t.Level = 0
+			t.ZoneBuild = 0
+			t.ZoneTarget = 0
+			t.ZoneAge = 0
+			t.ZoneStress = 0
+			t.Abandoned = false
+			t.ZoneHold = ""
+			t.ZoneChecked = 0
 			t.Pop = 0
 			t.Fire = 0
 			t.Education = 0

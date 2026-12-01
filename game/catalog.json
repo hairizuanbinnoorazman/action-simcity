@@ -134,7 +134,7 @@
       "upkeep": 10,
       "color": "#6dd4df",
       "sector": "utilities",
-      "hint": "Pumps 30 water & treats 30 sewage/mo. Local roads carry 12/mo — upgrade adjacent streets with Water & Sewer mains (Utilities) as you grow."
+      "hint": "Pumps 30 water & treats 30 sewage/mo. Local roads carry 12/mo \u2014 upgrade adjacent streets with Water & Sewer mains (Utilities) as you grow."
     },
     "cable": {
       "name": "Power main",
@@ -193,7 +193,7 @@
       "upkeep": 3,
       "color": "#e6bf65",
       "sector": "utilities",
-      "hint": "Generates 2.4–8 clean power units/month across a 12-month cycle with zero air/carbon emissions."
+      "hint": "Generates 2.4\u20138 clean power units/month across a 12-month cycle with zero air/carbon emissions."
     },
     "battery": {
       "name": "Battery",
@@ -323,36 +323,48 @@
       "cost": 2800,
       "upkeep": 22,
       "color": "#4ea5dc",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "retail_tourism",
-      "hint": "2×2 regional retail centre (32 jobs). Consumes goods, attracts shoppers and competes with small shops."
+      "hint": "2\u00d72 regional retail centre (32 jobs). Consumes goods, attracts shoppers and competes with small shops."
     },
     "expo": {
       "name": "Expo centre",
       "cost": 4200,
       "upkeep": 30,
       "color": "#e8c06f",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "retail_tourism",
-      "hint": "2×2 convention hall (28 jobs). Schedule trade fairs in Tourism to draw business visitors and hotel stays."
+      "hint": "2\u00d72 convention hall (28 jobs). Schedule trade fairs in Tourism to draw business visitors and hotel stays."
     },
     "concert": {
       "name": "Concert hall",
       "cost": 3400,
       "upkeep": 24,
       "color": "#d97fc4",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "retail_tourism",
-      "hint": "2×2 performance arena (22 jobs). Schedule concerts for ticket surges; generates local noise."
+      "hint": "2\u00d72 performance arena (22 jobs). Schedule concerts for ticket surges; generates local noise."
     },
     "landmark": {
       "name": "Designer landmark",
       "cost": 6500,
       "upkeep": 36,
       "color": "#f2d68b",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "retail_tourism",
-      "hint": "2×2 signature architecture (16 jobs). Boosts cultural tourism with diminishing returns and high upkeep."
+      "hint": "2\u00d72 signature architecture (16 jobs). Boosts cultural tourism with diminishing returns and high upkeep."
     },
     "ferryTerminal": {
       "name": "Ferry terminal",
@@ -376,27 +388,36 @@
       "cost": 3200,
       "upkeep": 24,
       "color": "#c98b5b",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "transport",
-      "hint": "2×2 maritime freight berth beside navigable water + road (30 jobs). Boosts external trade; emits air/noise."
+      "hint": "2\u00d72 maritime freight berth beside navigable water + road (30 jobs). Boosts external trade; emits air/noise."
     },
     "airport": {
       "name": "Passenger airport",
       "cost": 5500,
       "upkeep": 42,
       "color": "#90bce8",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "transport",
-      "hint": "2×2 regional passenger airport (36 jobs). Brings external tourists and business travelers; loud and high emissions."
+      "hint": "2\u00d72 regional passenger airport (36 jobs). Brings external tourists and business travelers; loud and high emissions."
     },
     "cargoAirport": {
       "name": "Cargo airfield",
       "cost": 4400,
       "upkeep": 34,
       "color": "#b49c74",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "transport",
-      "hint": "2×2 air freight apron & warehouse (26 jobs). High-value goods export capacity; requires goods and road access."
+      "hint": "2\u00d72 air freight apron & warehouse (26 jobs). High-value goods export capacity; requires goods and road access."
     },
     "privateJet": {
       "name": "Private jet terminal",
@@ -411,27 +432,36 @@
       "cost": 4800,
       "upkeep": 32,
       "color": "#9b8ef0",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "aerospace",
-      "hint": "2×2 aerospace engineering hub (28 skilled jobs). Unlocks space-sector research and launch contracts."
+      "hint": "2\u00d72 aerospace engineering hub (28 skilled jobs). Unlocks space-sector research and launch contracts."
     },
     "launchComplex": {
       "name": "Launch complex",
       "cost": 7500,
       "upkeep": 50,
       "color": "#f08d6c",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "aerospace",
-      "hint": "2×2 orbital pad & integration hall (36 jobs). Builds and launches rockets; loud noise and exclusion impact."
+      "hint": "2\u00d72 orbital pad & integration hall (36 jobs). Builds and launches rockets; loud noise and exclusion impact."
     },
     "recoveryPad": {
       "name": "Recovery & refurb pad",
       "cost": 5200,
       "upkeep": 35,
       "color": "#7fd4b0",
-      "footprint": [2, 2],
+      "footprint": [
+        2,
+        2
+      ],
       "sector": "aerospace",
-      "hint": "2×2 booster landing & refurbishment facility (24 jobs). Required to recover and reuse orbital boosters."
+      "hint": "2\u00d72 booster landing & refurbishment facility (24 jobs). Required to recover and reuse orbital boosters."
     },
     "raise": {
       "name": "Raise terrain",
@@ -510,6 +540,37 @@
       "color": "#d4a273",
       "sector": "transport",
       "hint": "Place beside heavy railway and a supplied local road. Connect a factory terminal to a shop terminal: 48 goods storage, 12 goods/month handling, trains move up to 24 track tiles/month. Demolition salvages goods."
+    },
+    "zoneResidential": {
+      "name": "Residential zone",
+      "kind": "zone",
+      "field": "residential",
+      "cost": 2,
+      "color": "#6fba88",
+      "hint": "Paint permitted land use, not a building. Private development needs demand, local roads and projected utility capacity. Choose maximum density; higher density needs population and services."
+    },
+    "zoneCommercial": {
+      "name": "Commercial zone",
+      "kind": "zone",
+      "field": "commercial",
+      "cost": 2,
+      "color": "#5ca9d1",
+      "hint": "Paint permitted land use, not a building. Private development needs demand, local roads and projected utility capacity. Choose maximum density; higher density needs population and services."
+    },
+    "zoneIndustrial": {
+      "name": "Industrial zone",
+      "kind": "zone",
+      "field": "industrial",
+      "cost": 2,
+      "color": "#d99e59",
+      "hint": "Paint permitted land use, not a building. Private development needs demand, local roads and projected utility capacity. Choose maximum density; higher density needs population and services."
+    },
+    "dezone": {
+      "name": "Remove zoning",
+      "kind": "dezone",
+      "cost": 0,
+      "color": "#c6c4b9",
+      "hint": "Cancel zoning and unfinished development. Existing occupied buildings remain; clear abandoned buildings or restore them first."
     }
   },
   "groups": {
@@ -534,6 +595,15 @@
       "freightTerminal"
     ],
     "Districts": [
+      "zoneResidential",
+      "zoneCommercial",
+      "zoneIndustrial",
+      "dezone"
+    ],
+    "Food": [
+      "farm"
+    ],
+    "Direct build": [
       "home",
       "shop",
       "factory",
@@ -600,6 +670,8 @@
     "Streets",
     "Rail",
     "Districts",
+    "Food",
+    "Direct build",
     "Services",
     "Utilities",
     "Venues",

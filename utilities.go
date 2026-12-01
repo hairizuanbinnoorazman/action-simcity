@@ -57,15 +57,18 @@ func utilityPriority(kind Key) int {
 	return 3
 }
 func UtilityDemand(t Tile) (float64, float64) {
+	if t.Abandoned {
+		return 0, 0
+	}
 	switch t.Building {
 	case "home":
-		return .3 + float64(t.Pop)*.04, .2 + float64(t.Pop)*.03
+		return .3*float64(BuildingLevel(t)) + float64(t.Pop)*.04, .2*float64(BuildingLevel(t)) + float64(t.Pop)*.03
 	case "factory":
-		return 4, 2
+		return 4 * float64(BuildingLevel(t)), 2 * float64(BuildingLevel(t))
 	case "farm":
 		return 1, 3
 	case "shop":
-		return 1.5, .5
+		return 1.5 * float64(BuildingLevel(t)), .5 * float64(BuildingLevel(t))
 	case "lab":
 		return 3, 1
 	case "clinic":

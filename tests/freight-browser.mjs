@@ -12,7 +12,7 @@ try {
  const step=async()=>{await page.locator('#step').click();await settled(page);};
  const snapshot=()=>page.evaluate(()=>window.citySnapshot());
  for(let x=21;x<=56;x++) await place(x,64);
- for(const [group,tool,x] of [['Services','power',18],['Services','water',19],['Districts','factory',23],['Districts','shop',52],['Districts','shop',53],['Districts','shop',54]]){await choose(group,tool);await place(x,63);}
+ for(const [group,tool,x] of [['Services','power',18],['Services','water',19],['Direct build','factory',23],['Direct build','shop',52],['Direct build','shop',53],['Direct build','shop',54]]){await choose(group,tool);await place(x,63);}
  await choose('Rail','rail');for(let x=24;x<=54;x++)await place(x,66);
  await choose('Rail','freightTerminal');await place(24,65);await place(54,65);await step();
  let world=await snapshot();assert.equal(world.last.freight.loaded,10);assert.equal(world.last.freight.unloaded,0);assert.equal(world.freight.orders.length,1);

@@ -12,7 +12,7 @@ try {
  const snapshot=()=>page.evaluate(()=>window.citySnapshot());
  for(let x=21;x<=24;x++)await place(x,64);
  for(let x=34;x<=38;x++)await place(x,64);
- for(const [g,t,x]of [['Services','power',18],['Services','water',19],['Districts','home',23],['Districts','factory',35],['Districts','shop',36]]){await choose(g,t);await place(x,63);}
+ for(const [g,t,x]of [['Services','power',18],['Services','water',19],['Direct build','home',23],['Direct build','factory',35],['Direct build','shop',36]]){await choose(g,t);await place(x,63);}
  for(const t of ['cable','pipe','sewer']){await choose('Utilities',t);for(let x=18;x<=38;x++)await place(x,64);}
  await choose('Streets','highway');for(let x=24;x<=34;x++)await place(x,60);for(let y=61;y<=63;y++){await place(24,y);await place(34,y);}
  await step();assert.equal((await snapshot()).population,0,'merely touching highway must not provide access to remote jobs');

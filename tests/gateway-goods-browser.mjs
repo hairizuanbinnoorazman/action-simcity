@@ -10,7 +10,7 @@ try{
  const step=async()=>{await page.locator('#step').click();await settled(page);};
  const snap=()=>page.evaluate(()=>window.citySnapshot());
  for(let x=21;x<=89;x++)await place(x,64);
- for(const [group,tool,x,y]of [['Services','power',18,63],['Services','water',19,63],['Districts','shop',40,63],['Districts','shop',86,63],['Air & Sea','cargoAirport',45,62],['Air & Sea','cargoPort',88,62]]){await choose(group,tool);await place(x,y);}
+ for(const [group,tool,x,y]of [['Services','power',18,63],['Services','water',19,63],['Direct build','shop',40,63],['Direct build','shop',86,63],['Air & Sea','cargoAirport',45,62],['Air & Sea','cargoPort',88,62]]){await choose(group,tool);await place(x,y);}
  const order=async(tile)=>{await page.locator('[data-panel=strategy]').click();await page.locator('#goods-gateway').selectOption(String(tile));await page.locator('#goods-amount').fill('12');await page.locator('#order-goods').click();await settled(page);};
  await order(62*128+45);await step();let w=await snap();
  assert.equal(w.last.aviation.airCargoImported,12);assert.equal(w.last.aviation.cargoArrivalFlights,4);assert.equal(w.last.aviation.flightsHandled,4);assert.equal(w.last.aviation.airCargoExported,0);

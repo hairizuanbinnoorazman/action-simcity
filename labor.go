@@ -156,7 +156,7 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 		if st == nil || !st.Active || st.Component < 0 {
 			continue
 		}
-		jobs := JobCount(w, string(b))
+		jobs := BuildingJobs(w, w.Tiles[i])
 		if jobs <= 0 {
 			continue
 		}

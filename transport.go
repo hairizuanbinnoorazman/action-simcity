@@ -473,7 +473,7 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 			}
 		}
 		st := a.Status[i]
-		if st != nil && st.Active && JobCount(w, string(t.Building)) > 0 {
+		if st != nil && st.Active && BuildingJobs(w, t) > 0 {
 			for _, f := range BuildingAdjacent(w, i) {
 				if Front(w.Tiles[f].Road) {
 					network.employers = append(network.employers, employerEntrance{f, st.Component})
@@ -707,16 +707,7 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 	for pass := 0; pass < passes; pass++ {
 		for _, i := range homes {
 			st := a.Status[i]
-			capacity := 20
-			if st.Component >= 0 {
-				g := a.Groups[st.Component]
-				if g.Park {
-					capacity += 2
-				}
-				if g.Clinic {
-					capacity += 4
-				}
-			}
+			capacity := HomeCapacity(w, a, i)
 			workers := (w.Tiles[i].Pop + 1) / 2
 			if growth && pass == 1 {
 				if supported[i] < w.Tiles[i].Pop {

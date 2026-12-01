@@ -219,7 +219,7 @@ func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightRepo
 		if len(path) == 0 {
 			continue
 		}
-		amount := math.Min(3, math.Min(w.Tiles[terminal].CargoGoods, freightThroughput-used[terminal]))
+		amount := math.Min(ShopDemand(t), math.Min(w.Tiles[terminal].CargoGoods, freightThroughput-used[terminal]))
 		if amount <= 0 {
 			continue
 		}
@@ -257,7 +257,7 @@ func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *Freight
 		}
 		if w.Tiles[i].Building == "shop" {
 			if terminal, ok := r.catchments[i]; ok {
-				demand[terminal] += 3
+				demand[terminal] += ShopDemand(w.Tiles[i])
 			}
 		}
 		if w.Tiles[i].Building == "freightTerminal" {

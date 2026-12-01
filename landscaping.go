@@ -379,6 +379,16 @@ func ApplyTerrain(w *World, x, y, radius int, tool string, targetElevation int) 
 	cutConduits := 0
 	for _, e := range edits {
 		t := &w.Tiles[e.idx]
+		if t.Zone != "" {
+			if e.isLandscape || e.isPond || e.newTerrain == "water" {
+				clearZone(t)
+			} else {
+				t.ZoneBuild = 0
+				t.ZoneTarget = 0
+				t.ZoneHold = ""
+				t.ZoneChecked = 0
+			}
+		}
 		if e.isLandscape {
 			t.Surface = e.newSurface
 		} else {
