@@ -70,3 +70,12 @@ Complete buses and city logistics first. Add ferries, cargo ports/marinas and ai
 - **Maritime:** Navigable water graph (`WaterComponents`), urban Ferry lines between river/canal terminals with animated ferries, waterfront Marinas (leisure demand/revenue), and 2×2 Cargo ports (inland-connected goods exports). Intercity cruise terminals and dredging remain future expansion.
 - **Aviation:** 2×2 Passenger airports, 2×2 Cargo airfields, and Private jet terminals with runway slots, component connectivity checks, air-cargo exports, premium visitor demand, and air/noise/carbon tradeoffs.
 - **Space sector:** 2×2 Space R&D campus, 2×2 Launch complex, and 2×2 Recovery & refurb pad driving 5 progression stages (Basic expendable → Reliable orbital → Recovery demonstrations → Partial reuse → Mature reusable launch), explicit research-vs-adoption upgrades, vehicle manufacturing/refurbishment/retirement lifecycles, reliability-gated regional contracts, cost-per-payload tracking, and rolling market share against AI rivals (Harbor Orbital & Highland Launch).
+
+
+## Immigration and border processing (confirmed 2026-12-01)
+
+Immigration processing belongs inside airports and passenger-capable ferry/seaport buildings rather than a separate building the player must attach. Cargo-only imports do not create passenger immigration demand. For roads, a connection reaching the map boundary automatically creates its road border checkpoint; this includes the starter west connection and any later road crossing the edge. “Corner of the map” is interpreted as the boundary, not only the four corner cells. Road removal must remove access without leaving a floating gateway.
+
+Future arrival allocation must identify each gateway, its passenger/immigration throughput, queues and inland route. Road checkpoints share finite road capacity with cars, buses and cargo; freight congestion can delay arrivals. Integrated passenger gateways must account for service schedules, arrival cohorts, processing and onward transport to actual housing capacity. No gateway creates residents before processing and a reachable home; unavailable gateways hold or reroute arrivals explicitly. Inspectors must distinguish tourist visits, new residents, crews and freight/customs rather than conflating cargo with immigration.
+
+This requirement remains pending: current housing growth is aggregate and does not yet route immigrants through immigration checkpoints. Existing urban ferries are not proof of an international passenger service, and a full passenger seaport remains to be added.

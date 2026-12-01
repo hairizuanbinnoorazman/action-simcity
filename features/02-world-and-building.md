@@ -49,3 +49,15 @@ Using the same hardware, Go version, warm-up and ten-update workload, three-samp
 The complete month-13 saved states still matched across all fields, including 67,357 numeric values. Independent Edmonds–Karp tests cover 128 directed flow networks, reopened capacities and conservation, plus a long shared-trunk case. Native/race checks and browser regressions covered transit controls/movement, ramp-dependent commuting and cross-view persistence. A fresh player established a solvent 108-resident city and recovered a seasonal power shortfall, but did not reach a working passenger service; independent transit coverage remains limited.
 
 A separate final 30-month engine run measured p50 188.3 ms / p95 231.3 ms. The population trace remains the same unhealthy synthetic cycle documented above. The 100 ms target, sustainable large-city workload and full Foundation scale gate remain unproven.
+
+
+## Confirmed zoning workflow (2026-12-01)
+
+The user confirmed the SimCity-style land-use workflow: paint residential, commercial and industrial zones, then let private buildings develop and adapt as demand, road frontage, utilities, employment, land value and environmental conditions permit. Zoning reserves permitted use; it does not itself create residents, jobs, saleable output or an already-operational building. Demand meters and tile inspection must explain why a parcel develops, upgrades, stagnates or becomes abandoned. Density and redevelopment must preserve resident/job/goods accounting and charge construction/demolition consistently. Civic services, utilities, landmarks and transport facilities remain manually placed.
+
+At this checkpoint the prototype still directly places Homes, Industry and Shops. The zoning workflow is a required implementation change, not a description of current automatic behavior. Acceptance must paint all three land uses, advance months to observe demand-led construction and occupation, hold disconnected/unserved parcels empty, and verify redevelopment, demolition, save/load and independent UI playthroughs.
+
+
+## Sourced-freight performance check (2026-12-01)
+
+The new goods-origin routing initially measured about 1,011 ms/update in a single ten-update dense run. Rejecting disconnected sources, using a reverse search for the nearest available origin, and reusing monthly building-frontage lists reduced the final observed run to 190.8 ms/update, 94.97 MB allocated/update and 167,319 allocations/update on the same established hardware/fixture. The exported month-13 world passed native validation. These are exploratory single-run measurements with new source-selection behavior, not a controlled behavior-identical performance comparison or a p95 guarantee. Native/race and browser checks cover source routing, goods conservation, imports, holds/refunds and durable restart. Full transport congestion, sustainable large populations and the 100 ms Foundation target remain unproven.
