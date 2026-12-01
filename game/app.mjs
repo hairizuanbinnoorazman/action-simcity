@@ -56,6 +56,7 @@ let connected = true, pendingCount = 0, commandQueue = Promise.resolve(), syncin
 let tool = 'road', group = 'Streets', panel = 'guide', paused = initial.runtime.paused;
 let selected = null, hover = null, zoom = 23, camera = { x: 22, y: 64 };
 let drag = null, lastCell = null, toastTimer, visualClock = 0, previousFrame = 0, focusedLine = null;
+let commutePreview = null, previewPendingHome = null, previewRequest = 0, previewRoute = null;
 let terrainRadius = 0, terrainTarget = 0, terrainPreviewText = '', previewAbort = null, lastPreviewKey = '';
 let userOverlay = 'normal', autoOverlayActive = false, showAllAttention = false, inspectorFlashTimer = null;
 let dragStartedNoOp = false, dragBuiltCount = 0;
@@ -601,7 +602,7 @@ function renderPanel() {
         const rides = stats?.passengers ?? 0;
         const isShown = focusedLine === l.id;
         const zeroHint = l.fleet > 0 && world.month > 0 && rides === 0
-          ? '<br><span class="warning-text">0 rides last month — faster road/walk route available or jobs filled nearby; try lower fare, higher fleet or closer stops.</span>'
+          ? '<br><span class="warning-text">0 rides last month — inspect a home and Compare commutes to see whether these stops offer a useful route.</span>'
           : '';
         return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(l.mode.toUpperCase())} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month · ${l.capacity * 2} current monthly ride budget<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(l.id)} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(l.id)} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div></div>`;
       }).join('');
@@ -921,7 +922,7 @@ function renderPanel() {
     preview();
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b>, <b>farm</b>, <b>industry</b> and <b>housing</b> beside connected local roads. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -981,16 +982,7 @@ function bindLineButtons() {
       const line = analysis.lines.find(l => l.id === id);
       if (!line?.path.length) return;
       focusedLine = line.id;
-      let x0 = SIZE, x1 = 0, y0 = SIZE, y1 = 0;
-      for (const i of line.path) {
-        x0 = Math.min(x0, i % SIZE);
-        x1 = Math.max(x1, i % SIZE);
-        y0 = Math.min(y0, Math.floor(i / SIZE));
-        y1 = Math.max(y1, Math.floor(i / SIZE));
-      }
-      const r = canvas.getBoundingClientRect();
-      camera = { x: (x0 + x1) / 2 + 0.5, y: (y0 + y1) / 2 + 0.5 };
-      zoom = Math.max(5, Math.min(40, (r.width - 100) / (x1 - x0 + 5), (r.height - 250) / (y1 - y0 + 5)));
+      fitPath(line.path);
       renderPanel();
       toast('Line highlighted. Press Play to watch its vehicles.');
     };
@@ -1015,6 +1007,38 @@ function bindLineButtons() {
   });
 }
 
+function fitPath(path) {
+  if (!path?.length) return;
+  let x0 = SIZE, x1 = 0, y0 = SIZE, y1 = 0;
+  for (const i of path) {x0=Math.min(x0,i%SIZE);x1=Math.max(x1,i%SIZE);y0=Math.min(y0,Math.floor(i/SIZE));y1=Math.max(y1,Math.floor(i/SIZE));}
+  const r = canvas.getBoundingClientRect();
+  camera = {x:(x0+x1)/2+.5,y:(y0+y1)/2+.5};
+  zoom = Math.max(5,Math.min(40,(r.width-100)/(x1-x0+5),(r.height-250)/(y1-y0+5)));
+}
+function commuteMarkup(home) {
+  const p=commutePreview, matching=p?.home===home;
+  const fresh=matching&&p.revision===runtime.revision&&p.instance===runtime.instance;
+  const loading=previewPendingHome===home;
+  let text=`<div class="commute-preview"><h3>Commute choices · live preview</h3><button id="compare-commute" ${loading?'disabled':''}>${loading?'Comparing…':matching?'Refresh commutes':'Compare commutes'}</button>`;
+  if (!fresh) return text+`<p class="description">${matching?'City changed; refresh the comparison. Pause for a stable planning view.':'Compare walking/public transit, cycling and driving to operational jobs.'}</p></div>`;
+  text+=`<p class="description">${escHtml(p.reason)}<br>${p.residents} residents · ${p.workers} current workers</p>`;
+  if (p.walkingPreferred&&analysis.lines.some(l=>l.fleet>0)) text+=`<p class="description">${p.choices.some(c=>c.forcedRide)?'Walking is chosen over transit in that comparison; a ride-required alternative is included below.':'No public-transit itinerary currently reaches jobs from this home. Check supplied stops and route connections.'}</p>`;
+  text+=(p.choices||[]).map((c,i)=>{
+    const names=(c.lines||[]).map(id=>{const l=analysis.lines.find(l=>l.id===id),st=l?.stations[0];return l?`${l.mode.toUpperCase()} via (${st%SIZE}, ${Math.floor(st/SIZE)})`:'Passenger service';}).join(' → ');
+    return `<div class="ledger"><b>${i===0?'Preferred: ':''}${escHtml({walk:'Walking',bike:'Cycling',car:'Driving',transit:'Public transit'}[c.mode]||c.mode)}</b><br>${c.forcedRide?'Best itinerary requiring a ride.<br>':''}${c.minutes.toFixed(1)} min incl. walking/waiting · $${c.fare} one-way fare<br>Score ${c.score.toFixed(1)} · ${c.workerCapacity} shared worker places before allocation${names?'<br>'+escHtml(names):''}<br>Job access (${c.jobAccess%SIZE}, ${Math.floor(c.jobAccess/SIZE)})${c.pathTruncated?'<br>Map path limited to its first 2,048 points.':''}<button data-preview-route="${i}">${previewRoute===i?'Hide':'Show'} route</button></div>`;
+  }).join('');
+  return text+`<p class="description">${escHtml(p.limitations)}</p></div>`;
+}
+async function compareCommutes(home) {
+  const request=++previewRequest;
+  previewPendingHome=home;
+  renderInspector();
+  try {
+    const p=await readAPI('/api/commute-preview?tile='+home);
+    if (request===previewRequest) {commutePreview=p;previewRoute=null;}
+  } catch(error) {if(request===previewRequest)toast(error.message);}
+  finally {if(request===previewRequest){previewPendingHome=null;renderInspector();}}
+}
 function renderInspector() {
   if (selected === null) {
     $('inspector').textContent = 'Select a tile to understand its connections.';
@@ -1085,7 +1109,16 @@ function renderInspector() {
     (t.building === 'home' ? '<br>Education: ' + (t.education || 0).toFixed(1) + (t.fire ? ' · FIRE: ' + t.fire + '/3 unresolved updates' : '') : '') +
     (line ? '<br>Passenger service: ' + (line.fleet ? line.fleet + (line.fleet === 1 ? ' vehicle · ' : ' vehicles · ') + line.headway.toFixed(1) + ' min headway' : 'suspended (0 vehicles)') : '') +
     (t.building === 'home' ? '<br>Residents: ' + t.pop + (world.last.transport?.journeys.find(j => j.home === anchor) ? '<br>Last commute: ' + escHtml(world.last.transport.journeys.find(j => j.home === anchor).mode) : '') : '') +
+    (t.building === 'home' ? commuteMarkup(anchor) : '') +
     ((t.building === 'expo' || t.building === 'concert') && s?.active ? `<div class="inline-actions">${bookedEv ? `<button disabled>Booked for M${world.month + 1}</button><button id="insp-cancel-event">Cancel (50% refund)</button>` : `<button id="insp-book-event">Schedule ${t.building} ($${eventCost})</button>`}</div>` : '');
+  if ($('compare-commute')) $('compare-commute').onclick=()=>compareCommutes(anchor);
+  document.querySelectorAll('[data-preview-route]').forEach(b=>b.onclick=()=>{
+    const index=Number(b.dataset.previewRoute);
+    if (commutePreview?.revision!==runtime.revision||commutePreview?.instance!==runtime.instance) return renderInspector();
+    previewRoute=previewRoute===index?null:index;
+    if(previewRoute!==null){setTool('inspect');fitPath(commutePreview.choices[index].path);}
+    renderInspector();
+  });
   if ($('insp-book-event')) {
     $('insp-book-event').onclick = () => sendCommand('event', { tile: anchor }).then(r => toast(r.reason));
   }
@@ -1763,6 +1796,13 @@ function draw(now) {
       }
       ctx.restore();
     } else focusedLine = null;
+  }
+
+  if (previewRoute!==null&&commutePreview?.revision===runtime.revision&&commutePreview.instance===runtime.instance&&selected!==null&&anchorOf(world,selected)===commutePreview.home) {
+    const path=commutePreview.choices[previewRoute]?.path||[];
+    ctx.save();ctx.strokeStyle='#9de3f4';ctx.lineWidth=Math.max(2,zoom*.12);ctx.beginPath();
+    path.forEach((i,n)=>{const x=(i%SIZE+.5-left)*zoom,y=(Math.floor(i/SIZE)+.5-top)*zoom;n?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();ctx.restore();
   }
 
   // Service vehicles follow contiguous infrastructure; no animation while paused.

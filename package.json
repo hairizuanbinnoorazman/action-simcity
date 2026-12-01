@@ -10,6 +10,7 @@
     "test:expressways-browser": "node tests/expressways-browser.mjs",
     "test:crossings-browser": "node tests/crossings-browser.mjs",
     "test:freight-browser": "node tests/freight-browser.mjs",
+    "test:commute-browser": "node tests/commute-preview-browser.mjs",
     "test:transport-browser": "node tests/transport-browser.mjs",
     "benchmark": "go run . -benchmark 30",
     "test:go": "go test ./...",

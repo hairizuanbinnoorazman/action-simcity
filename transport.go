@@ -383,6 +383,7 @@ type routeTree struct {
 	rides               []*ride
 	boarding            []string
 	queue               routeHeap
+	nodeStride          int
 }
 type heapEntry struct {
 	cost float64
@@ -556,6 +557,7 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 		seedCost = 6
 	}
 	tree.mode = mode
+	tree.nodeStride = 0
 	tree.distance = resizeBuffer(tree.distance, nextNode)
 	tree.parent = resizeBuffer(tree.parent, nextNode)
 	tree.destination = resizeBuffer(tree.destination, nextNode)
@@ -619,8 +621,12 @@ func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
 	seen := map[string]bool{}
 	cursor := front
 	for limit := len(tree.parent); cursor >= 0 && limit > 0; limit-- {
-		if cursor < Count {
-			path = append(path, cursor)
+		physical := cursor
+		if tree.nodeStride > 0 {
+			physical = cursor % tree.nodeStride
+		}
+		if physical < Count {
+			path = append(path, physical)
 		}
 		if tree.boarding[cursor] != "" {
 			boardings = append(boardings, tree.boarding[cursor])

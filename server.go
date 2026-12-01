@@ -38,6 +38,7 @@ type Snapshot struct {
 type published struct {
 	json, gzip, world []byte
 	worldObj          *World
+	analysisObj       *Analysis
 	revision          uint64
 }
 type Placement struct {
@@ -195,7 +196,7 @@ func (e *Engine) publish() error {
 	if err = z.Close(); err != nil {
 		return err
 	}
-	e.view.Store(&published{raw, compressed.Bytes(), world, e.world, e.runtime.Revision})
+	e.view.Store(&published{json: raw, gzip: compressed.Bytes(), world: world, worldObj: e.world, analysisObj: e.analysis, revision: e.runtime.Revision})
 	return nil
 }
 func (e *Engine) loop() {
@@ -485,6 +486,24 @@ func (e *Engine) Handler() http.Handler {
 		} else {
 			_, _ = w.Write(v.json)
 		}
+	})
+	mux.HandleFunc("GET /api/commute-preview", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		home, err := strconv.Atoi(r.URL.Query().Get("tile"))
+		if err != nil || !validTile(home) {
+			http.Error(w, "Invalid housing tile", 400)
+			return
+		}
+		pub := e.view.Load()
+		if pub == nil || pub.worldObj == nil || pub.analysisObj == nil {
+			http.Error(w, "State unavailable", 503)
+			return
+		}
+		preview := PreviewCommute(pub.worldObj, pub.analysisObj, home)
+		preview.Revision = pub.revision
+		preview.Instance = e.instance
+		_ = json.NewEncoder(w).Encode(preview)
 	})
 	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
