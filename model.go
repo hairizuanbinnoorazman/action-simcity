@@ -73,6 +73,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	Goods            *GoodsReport     `json:"goodsLogistics,omitempty"`
 	Freight          *FreightReport   `json:"freight,omitempty"`
 	Migration        *MigrationReport `json:"populationChange,omitempty"`
 	Income           float64          `json:"income"`
@@ -94,6 +95,9 @@ type Last struct {
 	Space            *SpaceReport     `json:"space,omitempty"`
 }
 type World struct {
+	GoodsImports         []GoodsImport         `json:"goodsImports,omitempty"`
+	NextGoodsImportID    int                   `json:"nextGoodsImportId,omitempty"`
+	GoodsStocks          []GoodsStock          `json:"goodsStocks,omitempty"`
 	Freight              *FreightState         `json:"freight,omitempty"`
 	Version              int                   `json:"version"`
 	UtilityVersion       int                   `json:"utilityVersion"`
@@ -251,11 +255,14 @@ func NewWorld() *World {
 		t.Road = "road"
 		BundleRoad(t)
 	}
+	addGoodsStock(w, 64*Size, "border", w.Goods)
 	return w
 }
 func (w *World) Clone() *World {
 	c := *w
 	c.Tiles = append([]Tile(nil), w.Tiles...)
+	c.GoodsStocks = append([]GoodsStock{}, w.GoodsStocks...)
+	c.GoodsImports = append([]GoodsImport{}, w.GoodsImports...)
 	if w.Freight != nil {
 		f := *w.Freight
 		f.Orders = append([]FreightOrder{}, w.Freight.Orders...)
@@ -394,6 +401,7 @@ func Build(w *World, x, y int, kind string) Result {
 			if at.Building == "freightTerminal" {
 				removeFreightTerminal(w, anchor)
 			}
+			detachGoodsStock(w, anchor)
 			w.Population = maxInt(0, w.Population-at.Pop)
 			at.Building = ""
 			at.Pop = 0

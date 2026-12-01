@@ -43,6 +43,7 @@ type FreightTerminalAnalysis struct {
 	Reason    string `json:"reason"`
 }
 type FreightAnalysis struct {
+	Assignments   map[int]int               `json:"assignments,omitempty"`
 	NextPositions map[int]int               `json:"nextPositions,omitempty"`
 	Terminals     []FreightTerminalAnalysis `json:"terminals"`
 	catchments    map[int]int
@@ -68,6 +69,7 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 		return nil
 	}
 	out.catchments = freightCatchments(w, a)
+	out.Assignments = out.catchments
 	labels, _ := Components(w, func(t *Tile) bool { return t.Track == "rail" })
 	components := map[int]int{}
 	members := map[int]int{}
@@ -158,7 +160,13 @@ func freightCatchments(w *World, a *Analysis) map[int]int {
 
 // AdvanceFreight unloads existing cargo before local shops buy from terminal stores.
 // Citywide available stock excludes both terminal stores and cargo on trains.
-func AdvanceFreight(w *World, a *Analysis) *FreightReport {
+func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightReport {
+	var goods *GoodsReport
+	if len(reports) > 0 {
+		goods = reports[0]
+	} else {
+		goods = newGoodsReport(w)
+	}
 	hasTerminal := false
 	for _, t := range w.Tiles {
 		if t.Building == "freightTerminal" {
@@ -197,31 +205,36 @@ func AdvanceFreight(w *World, a *Analysis) *FreightReport {
 		}
 	}
 	w.Freight.Orders = pending
-	demand := map[int]float64{}
-	for i, st := range a.Status {
-		if st.Active && w.Tiles[i].Building == "shop" {
-			if terminal, ok := r.catchments[i]; ok {
-				demand[terminal] += 3
-			}
-		}
-	}
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
-		st := a.Status[i]
-		if t.Building != "freightTerminal" || st == nil || !st.Active {
+
+	used := map[int]float64{}
+	for i, t := range w.Tiles {
+		if t.Building != "shop" || a.Status[i] == nil || !a.Status[i].Active {
 			continue
 		}
-		amount := math.Min(t.CargoGoods, math.Min(freightThroughput, demand[i]))
-		t.CargoGoods -= amount
-		demand[i] -= amount
+		terminal, ok := r.catchments[i]
+		if !ok {
+			continue
+		}
+		path, minutes := goods.router.path(terminal, i)
+		if len(path) == 0 {
+			continue
+		}
+		amount := math.Min(3, math.Min(w.Tiles[terminal].CargoGoods, freightThroughput-used[terminal]))
+		if amount <= 0 {
+			continue
+		}
+		w.Tiles[terminal].CargoGoods -= amount
+		used[terminal] += amount
+		goods.shopSales[i] += amount
 		r.RailSales += amount
+		recordGoodsMovement(goods, terminal, i, amount, "rail last mile", path, minutes)
 	}
 	return r
 }
 
 // DispatchFreight reserves only this month's output from factories on the source
 // road component. Passenger lines never qualify as a cargo connection.
-func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *FreightReport) {
+func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *FreightReport, goods *GoodsReport) {
 	if r == nil {
 		return
 	}
@@ -269,7 +282,24 @@ func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *Freight
 			if len(path) < 2 {
 				continue
 			}
-			w.Goods -= amount
+
+			requested := amount
+			amount = 0
+			// Draw only remaining actual factory output, once, with a drayage path.
+			for factory := range w.Tiles {
+				if r.catchments[factory] != from || produced[factory] <= 0 {
+					continue
+				}
+				moved := deliverGoods(w, a, goods, from, math.Min(requested-amount, produced[factory]), "rail first mile", false, factory)
+				produced[factory] -= moved
+				amount += moved
+				if amount >= requested-1e-7 {
+					break
+				}
+			}
+			if amount <= 1e-7 {
+				continue
+			}
 			production[from] -= amount
 			loaded[from] += amount
 			loaded[to] += amount

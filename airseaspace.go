@@ -8,6 +8,7 @@ import (
 // ==================== MARITIME & AVIATION ====================
 
 type MaritimeReport struct {
+	CargoImported    float64 `json:"cargoImported"`
 	FerryLines       int     `json:"ferryLines"`
 	CargoPorts       int     `json:"cargoPorts"`
 	Marinas          int     `json:"marinas"`
@@ -17,13 +18,15 @@ type MaritimeReport struct {
 }
 
 type AviationReport struct {
-	PassengerAirports int     `json:"passengerAirports"`
-	CargoAirfields    int     `json:"cargoAirfields"`
-	PrivateJetPads    int     `json:"privateJetPads"`
-	RunwaySlots       int     `json:"runwaySlots"`
-	FlightsHandled    int     `json:"flightsHandled"`
-	AirCargoExported  float64 `json:"airCargoExported"`
-	AviationRevenue   float64 `json:"aviationRevenue"`
+	AirCargoImported    float64 `json:"airCargoImported"`
+	CargoArrivalFlights int     `json:"cargoArrivalFlights"`
+	PassengerAirports   int     `json:"passengerAirports"`
+	CargoAirfields      int     `json:"cargoAirfields"`
+	PrivateJetPads      int     `json:"privateJetPads"`
+	RunwaySlots         int     `json:"runwaySlots"`
+	FlightsHandled      int     `json:"flightsHandled"`
+	AirCargoExported    float64 `json:"airCargoExported"`
+	AviationRevenue     float64 `json:"aviationRevenue"`
 }
 
 func WaterComponents(w *World) ([]int, []bool) {
@@ -51,7 +54,7 @@ func adjacentWaterComponent(w *World, waterLabels []int, waterExt []bool, anchor
 	return -1, false
 }
 
-func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport) (*MaritimeReport, *AviationReport, float64) {
+func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport) (*MaritimeReport, *AviationReport, float64) {
 	mar := &MaritimeReport{}
 	avi := &AviationReport{}
 	totalRev := 0.0
@@ -62,8 +65,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport) 
 		}
 	}
 
-	// Track active factories and population per road component so disconnected ports/airports cannot cheat!
-	compFactories := map[int]int{}
+	// Passenger demand uses population per road component. Cargo uses located stock and actual road routes.
 	compPop := map[int]int{}
 	hasPortsOrAir := false
 	for i := range w.Tiles {
@@ -76,10 +78,6 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport) 
 			continue
 		}
 		switch b {
-		case "factory":
-			if st.Active && st.Component >= 0 {
-				compFactories[st.Component]++
-			}
 		case "home":
 			if st.Component >= 0 {
 				compPop[st.Component] += w.Tiles[i].Pop
@@ -117,16 +115,16 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport) 
 				continue
 			}
 			mar.CargoPorts++
-			// Cargo port requires connected inland factories on its road component (or active rail/transit link) and goods stock!
-			inlandOK := compFactories[st.Component] > 0 || componentTransitLines(a, st.Component) > 0
-			if inlandOK && w.Goods > 15 {
-				cap := math.Min(w.Goods-10, 18.0*staffShare)
+			mar.CargoImported += goods.ImportsByGateway[i]
+			if w.Goods > 15 {
+				cap := deliverGoods(w, a, goods, i, math.Min(w.Goods-10, 18.0*staffShare), "port export", false, -1)
 				if cap > 0 {
-					w.Goods -= cap
 					mar.CargoExported += cap
 					rev := cap * 10.5
 					mar.CargoRevenue += rev
 					totalRev += rev
+				} else {
+					mar.BottleneckedPort++
 				}
 			} else {
 				mar.BottleneckedPort++
@@ -161,11 +159,14 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport) 
 			}
 			avi.CargoAirfields++
 			avi.RunwaySlots += 6
-			inlandOK := compFactories[st.Component] > 0 || componentTransitLines(a, st.Component) > 0
-			if inlandOK && w.Goods > 12 {
-				cap := math.Min(w.Goods-8, 12.0*staffShare)
+			inbound := goods.ImportsByGateway[i]
+			avi.AirCargoImported += inbound
+			arrivalFlights := int(math.Ceil(inbound / 3))
+			avi.CargoArrivalFlights += arrivalFlights
+			avi.FlightsHandled += arrivalFlights
+			if w.Goods > 12 {
+				cap := deliverGoods(w, a, goods, i, math.Min(w.Goods-8, math.Min(12.0*staffShare, float64(6-arrivalFlights)*3)), "air export", false, -1)
 				if cap > 0 {
-					w.Goods -= cap
 					avi.AirCargoExported += cap
 					flights := maxInt(1, int(math.Ceil(cap/3.0)))
 					avi.FlightsHandled += flights
@@ -457,7 +458,7 @@ func SpaceCommand(w *World, a *Analysis, action string, value int) Result {
 			return failure(fmt.Sprintf("Requires %.0f manufactured goods in city stock.", spec.GoodsCost))
 		}
 		w.Money -= spec.BuildCost
-		w.Goods -= spec.GoodsCost
+		consumeGoods(w, spec.GoodsCost)
 		sp.TotalSpend += spec.BuildCost
 		v := SpaceVehicle{
 			ID:         sp.NextVehicleID,

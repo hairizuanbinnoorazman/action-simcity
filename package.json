@@ -18,7 +18,9 @@
     "test:reference": "node --test tests/*.test.mjs",
     "test:backend-browser": "node tests/backend-browser.mjs",
     "benchmark:reference": "node tests/benchmark.mjs",
-    "test:restart": "node tests/backend-restart.mjs"
+    "test:restart": "node tests/backend-restart.mjs",
+    "test:goods-browser": "node tests/goods-browser.mjs",
+    "test:gateway-goods-browser": "node tests/gateway-goods-browser.mjs"
   },
   "devDependencies": {
     "playwright": "1.58.2"

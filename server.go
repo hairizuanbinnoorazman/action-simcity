@@ -347,6 +347,14 @@ func (e *Engine) execute(cmd Command) commandReply {
 		} else {
 			result = SpaceCommand(next, e.analysis, cmd.Action, int(cmd.Value))
 		}
+	case "goods_import":
+		result = OrderGoodsImport(next, e.analysis, cmd.Tile, cmd.Amount)
+	case "cancel_goods_import":
+		if !finite(cmd.Value) || cmd.Value != float64(int(cmd.Value)) {
+			result = failure("Import ID must be an integer.")
+		} else {
+			result = CancelGoodsImport(next, int(cmd.Value))
+		}
 	case "dispatch":
 		result = Redirect(next, e.analysis, cmd.To, cmd.Resource, cmd.Amount)
 	case "run":

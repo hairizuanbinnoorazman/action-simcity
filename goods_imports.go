@@ -1,0 +1,165 @@
+package main
+
+import "fmt"
+
+type GoodsImport struct {
+	ID        int     `json:"id"`
+	Gateway   int     `json:"gateway"`
+	Kind      string  `json:"kind"`
+	Amount    float64 `json:"amount"`
+	Remaining float64 `json:"remaining"`
+	UnitCost  float64 `json:"unitCost"`
+	Arrival   int     `json:"arrival"`
+	Status    string  `json:"status"`
+}
+
+func importSpec(w *World, at int) (string, float64, int, float64) {
+	if !validTile(at) {
+		return "", 0, 0, 0
+	}
+	if (at%Size == 0 || at%Size == Size-1 || at/Size == 0 || at/Size == Size-1) && IsRoad(w.Tiles[at].Road) {
+		return "border", 6, 2, 48
+	}
+	switch w.Tiles[at].Building {
+	case "cargoPort":
+		return "cargoPort", 5, 3, 24
+	case "cargoAirport":
+		return "cargoAirport", 8, 1, 12
+	}
+	return "", 0, 0, 0
+}
+func OrderGoodsImport(w *World, a *Analysis, at int, amount float64) Result {
+	if !finite(amount) || amount < 1 || amount > 60 || amount != float64(int(amount)) {
+		return failure("Order 1–60 whole goods.")
+	}
+	kind, cost, delay, _ := importSpec(w, at)
+	if kind == "" || !goodsSourceOpen(w, a, GoodsStock{Origin: at, Kind: kind}) {
+		return failure("Choose an active cargo port, cargo airport or road on the map border.")
+	}
+	active := 0
+	for _, o := range w.GoodsImports {
+		if o.Status == "transit" || o.Status == "waiting" {
+			active++
+		}
+	}
+	if active >= 100 {
+		return failure("At most 100 undelivered import orders are allowed.")
+	}
+	if w.Money < amount*cost {
+		return failure(fmt.Sprintf("Import costs $%.0f, paid when ordered.", amount*cost))
+	}
+	if w.NextGoodsImportID < 1 {
+		w.NextGoodsImportID = 1
+	}
+	// Retain every active order and the latest 100 completed/cancelled orders.
+	finished := 0
+	for i := len(w.GoodsImports) - 1; i >= 0; i-- {
+		if w.GoodsImports[i].Status == "delivered" || w.GoodsImports[i].Status == "cancelled" {
+			finished++
+		}
+		if finished > 100 && (w.GoodsImports[i].Status == "delivered" || w.GoodsImports[i].Status == "cancelled") {
+			w.GoodsImports = append(w.GoodsImports[:i], w.GoodsImports[i+1:]...)
+		}
+	}
+	w.GoodsImports = append(w.GoodsImports, GoodsImport{w.NextGoodsImportID, at, kind, amount, amount, cost, w.Month + delay, "transit"})
+	w.NextGoodsImportID++
+	w.Money -= amount * cost
+	return success(fmt.Sprintf("Import #%d ordered: %.0f goods, $%.0f, first arrival month %d. Gateway handling limits may spread unloading over months.", w.NextGoodsImportID-1, amount, amount*cost, w.Month+delay))
+}
+func CancelGoodsImport(w *World, id int) Result {
+	for j := range w.GoodsImports {
+		o := &w.GoodsImports[j]
+		if o.ID != id {
+			continue
+		}
+		if o.Status != "transit" && o.Status != "waiting" {
+			return failure("Only undelivered cargo can be cancelled.")
+		}
+		refund := o.Remaining * o.UnitCost
+		w.Money += refund
+		o.Status = "cancelled"
+		return success(fmt.Sprintf("Undelivered cargo cancelled; $%.0f refunded. Delivered goods remain in stock.", refund))
+	}
+	return failure("Import order not found.")
+}
+func advanceGoodsImports(w *World, a *Analysis, r *GoodsReport) {
+	handled := map[int]float64{}
+	for j := range w.GoodsImports {
+		o := &w.GoodsImports[j]
+		if (o.Status != "transit" && o.Status != "waiting") || o.Arrival > w.Month+1 {
+			continue
+		}
+		o.Status = "waiting"
+		kind, _, _, capacity := importSpec(w, o.Gateway)
+		if kind != o.Kind || !goodsSourceOpen(w, a, GoodsStock{Origin: o.Gateway, Kind: o.Kind}) {
+			continue
+		}
+		amount := min(o.Remaining, max(0, capacity-handled[o.Gateway]))
+		if amount <= 0 {
+			continue
+		}
+		handled[o.Gateway] += amount
+		o.Remaining -= amount
+		w.Goods += amount
+		addGoodsStock(w, o.Gateway, o.Kind, amount)
+		r.Imported += amount
+		if r.ImportsByGateway == nil {
+			r.ImportsByGateway = map[int]float64{}
+		}
+		r.ImportsByGateway[o.Gateway] += amount
+		if o.Remaining <= 1e-7 {
+			o.Remaining = 0
+			o.Status = "delivered"
+		}
+	}
+}
+func validateGoodsImports(w *World) error {
+	if len(w.GoodsImports) > 201 || w.NextGoodsImportID < 0 {
+		return fmt.Errorf("invalid goods import history")
+	}
+	seen := map[int]bool{}
+	active := 0
+	for _, o := range w.GoodsImports {
+		if o.ID < 1 || o.ID >= w.NextGoodsImportID || seen[o.ID] || !validTile(o.Gateway) || !finite(o.Amount) || o.Amount < 1 || o.Amount > 60 || !finite(o.Remaining) || o.Remaining < 0 || o.Remaining > o.Amount || o.Arrival < 1 {
+			return fmt.Errorf("invalid goods import")
+		}
+		seen[o.ID] = true
+		expected := 5.0
+		switch o.Kind {
+		case "border":
+			if o.Gateway%Size != 0 && o.Gateway%Size != Size-1 && o.Gateway/Size != 0 && o.Gateway/Size != Size-1 {
+				return fmt.Errorf("invalid border import")
+			}
+			expected = 6
+		case "cargoAirport":
+			expected = 8
+		case "cargoPort":
+		default:
+			return fmt.Errorf("invalid goods import gateway")
+		}
+		if o.UnitCost != expected {
+			return fmt.Errorf("invalid goods import price")
+		}
+		switch o.Status {
+		case "transit", "waiting":
+			active++
+			if o.Remaining <= 0 {
+				return fmt.Errorf("empty pending import")
+			}
+		case "delivered":
+			if o.Remaining != 0 {
+				return fmt.Errorf("incomplete delivered import")
+			}
+		case "cancelled":
+			if o.Remaining <= 0 {
+				return fmt.Errorf("empty cancelled import")
+			}
+		default:
+			return fmt.Errorf("invalid goods import status")
+		}
+	}
+	if active > 100 {
+		return fmt.Errorf("too many active goods imports")
+	}
+	return nil
+}

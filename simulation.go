@@ -10,7 +10,9 @@ func Step(w *World) *Analysis {
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
-	commercial, labs := 0, 0
+	labs := 0
+	goods := newGoodsReport(w)
+	advanceGoodsImports(w, a, goods)
 	goodsByFactory := map[int]float64{}
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
@@ -53,8 +55,7 @@ func Step(w *World) *Analysis {
 			}
 			goodsByFactory[i] = produced
 			goodsProduction += produced
-		case "shop":
-			commercial++
+			addGoodsStock(w, i, "factory", produced)
 		case "lab":
 			labs++
 		}
@@ -132,18 +133,22 @@ func Step(w *World) *Analysis {
 		}
 		population = Population(w)
 	}
-	freight := AdvanceFreight(w, a)
+	freight := AdvanceFreight(w, a, goods)
 	railSold := 0.0
 	if freight != nil {
 		railSold = freight.RailSales
+		DispatchFreight(w, a, goodsByFactory, freight, goods)
+		upkeep += freight.OperatingCost
 	}
-	roadSold := math.Min(w.Goods, math.Max(0, float64(commercial)*3-railSold))
-	w.Goods -= roadSold
+	roadSold := 0.0
+	for i, t := range w.Tiles {
+		if t.Building == "shop" && a.Status[i] != nil && a.Status[i].Active {
+			roadSold += deliverGoods(w, a, goods, i, math.Max(0, 3-goods.shopSales[i]), "shop", true, -1)
+		}
+	}
 	sold := roadSold + railSold
 	if freight != nil {
 		freight.RoadSales = roadSold
-		DispatchFreight(w, a, goodsByFactory, freight)
-		upkeep += freight.OperatingCost
 	}
 	transport, _ := PlanTransport(w, a, false)
 	firePopulation := map[int]int{}
@@ -161,8 +166,8 @@ func Step(w *World) *Analysis {
 
 	pollution := StepPollution(w, a, transport)
 	labor, laborAndProgramCost := StepLaborAndUnrest(w, a, transport, civic, pollution, foodShortage)
-	tourism, tourismNet, mallRedirected := StepTourism(w, a, transport, civic, pollution, sold*8)
-	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport)
+	tourism, tourismNet, mallRedirected := StepTourism(w, a, transport, civic, pollution, sold*8, goods)
+	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport, goods)
 
 	population = Population(w)
 	upkeep += transport.OperatingCost + civic.CrimeLoss + laborAndProgramCost
@@ -215,7 +220,10 @@ func Step(w *World) *Analysis {
 		totalGoodsConsumed += aviation.AirCargoExported
 	}
 	report := a.Utilities.Report
+	goods.router = nil
+	goods.shopSales = nil
 	w.Last = Last{
+		Goods:            goods,
 		Freight:          freight,
 		Migration:        movement,
 		Income:           income,
@@ -289,7 +297,7 @@ func Redirect(w *World, a *Analysis, to, resource string, amount float64) Result
 	if resource == "food" {
 		w.Food -= amount
 	} else {
-		w.Goods -= amount
+		consumeGoods(w, amount)
 	}
 	w.Money -= cost
 	w.Shipments = append(w.Shipments, Shipment{len(w.Shipments) + 1, to, resource, amount, "transit", w.Month + 3})

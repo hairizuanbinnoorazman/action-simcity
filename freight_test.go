@@ -11,6 +11,7 @@ func freightCity(t *testing.T) *World {
 	w := NewWorld()
 	w.Money = 200000
 	w.Goods = 50
+	w.GoodsStocks = nil // Fixture stock deliberately has no recorded origin.
 	for x := 21; x <= 60; x++ {
 		put(t, w, x, 64, "road")
 	}

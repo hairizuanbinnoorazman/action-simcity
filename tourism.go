@@ -242,7 +242,7 @@ func componentTransitLines(a *Analysis, comp int) int {
 	return count
 }
 
-func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *CivicReport, pollution *PollutionReport, shopRevenue float64) (*TourismReport, float64, float64) {
+func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *CivicReport, pollution *PollutionReport, shopRevenue float64, goods *GoodsReport) (*TourismReport, float64, float64) {
 	ta := a.Tourism
 	if ta == nil {
 		ta = AnalyzeTourism(w, a)
@@ -399,8 +399,16 @@ func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *Civic
 	if ta.Malls > 0 {
 		customerDemand := float64(a.Population)*0.08 + float64(culturalDemand+eventAttendees)*0.05
 		maxMallGoods := math.Min(float64(ta.Malls)*10*venueStaffRatio, customerDemand)
-		mallGoodsSold = math.Min(w.Goods, maxMallGoods)
-		w.Goods -= mallGoodsSold
+
+		remaining := maxMallGoods
+		perMall := maxMallGoods / float64(ta.Malls)
+		for i, t := range w.Tiles {
+			if t.Building == "mall" && a.Status[i] != nil && a.Status[i].Active {
+				got := deliverGoods(w, a, goods, i, math.Min(perMall, remaining), "mall", true, -1)
+				mallGoodsSold += got
+				remaining -= got
+			}
+		}
 		mallRevenue = mallGoodsSold * 11.0
 		// Cap shop redirection to actual small-shop revenue so mall competition cannot deduct from taxes!
 		if shopRevenue > 0 && mallGoodsSold > 0 {

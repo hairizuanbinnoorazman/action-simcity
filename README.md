@@ -53,10 +53,10 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | --- | --- |
 | 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
 | Local roads, bike avenues, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; no lane-level traffic physics, grade separation, congestion or collisions |
-| Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or road freight vehicles |
-| Freight terminals with nearest-road factory/shop catchments, reserved cargo, real rail paths, delayed delivery, terminal storage and track-cut recovery | Goods-only automatic dispatch, up to 24 cells/month, no freight signals or lane-level trucks; other city stocks remain pooled |
+| Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
+| Located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no persistent road cargo queues or congestion yet |
 | Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
-| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Shared city inventories, monthly cohorts and no household wage/rent model |
+| Housing, reachable employment, farms/industry/commerce, food/goods, taxes and operating budgets | Food remains shared; monthly cohorts and no household wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
 | Separate Air, Water, persistent Soil and Noise pollution meters (citywide average + worst hotspots), separate Carbon accounting, map overlays and clean-air/remediation mitigation | Abstract 0–100 indexes rather than calibrated physical AQI/dB/chemical concentrations |
 | Reconciled labor/sector employment dashboard (working-age, labor force, not-in-labor-force, students, retired, vacancies, skill mismatch), resentment index with named causes, protest → strike → riot escalation and training/relief policies | Aggregate demographic ratios and deterministic unrest thresholds rather than individual citizen agents |
@@ -85,7 +85,13 @@ Expressways require **Expressway ramp** tiles (Streets) between the highway and 
 
 Surface Railway and LRT can cross local roads, bike avenues and bus lanes on dry land. Adding the second layer costs $50 extra and adds $0.40/month crossing upkeep; upgrading the road does not repeat that surcharge. Each crossing adds 1.5 modeled minutes to road trips and 0.75 to passenger rail trips, and consumes four extra freight movement units. Map markers and the inspector identify crossings. Bulldoze removes the track first and retains the road. Expressways and water cannot share a surface road/rail tile; metro remains an underground alternative. These are abstract grid junctions without orientation constraints, lane gates, train blocks or collision simulation.
 
-Freight terminals are under **Rail & Bus**. Place one beside a factory district and another beside shops; each needs a supplied local road and adjacent heavy railway. Connect the railway, then advance months. A terminal handles 12 goods/month and stores 48. Cargo travels up to 24 track cells/month; City guide shows loading, unloading, stored goods, rail-supplied versus road-pool sales, dispatch cost, and held cargo. Removing track holds shipments without losing stock; repairing the original corridor resumes them. Terminal demolition salvages its stored and incoming goods into available city stock. Reserved and stored goods cannot also be sold, exported or redirected from that pool. This is an initial goods logistics model; food freight, ports as rail destinations, path rerouting, shared passenger/freight capacity and detailed truck congestion remain unfinished.
+Freight terminals are under **Rail & Bus**. Place one beside a factory district and another beside shops; each needs a supplied local road and adjacent heavy railway. Connect the railway, then advance months. A terminal handles 12 goods/month and stores 48. Cargo travels up to 24 track cells/month; City guide shows loading, unloading, stored goods, rail-supplied versus road-delivered sales, dispatch cost, and held cargo. Removing track holds shipments without losing stock; repairing the original corridor resumes them. Terminal demolition salvages its stored and incoming goods into available city stock. Reserved and stored goods cannot also be sold, exported or redirected from that pool.
+
+New factory output is located at its actual producer; ordinary shop/mall deliveries and gateway exports require a connected road route. Purchases prefer the available source with the lowest modeled road travel time, after rail cargo reservations. Rail dispatch withdraws remaining source-factory output and records first/last-mile road delivery. City guide and building inspectors identify stock origins, terminal assignments, sampled transfers and unmet demand.
+
+Imports in **Strategy** are paid on order and arrive at the selected outside road (2 months, $6/good, 48/month unloading), cargo port (3 months, $5/good, 24/month) or cargo airport (1 month, $8/good, 12/month). Unavailable gateways hold imports; cancel undelivered quantities for a refund. Cargo exports use factory-origin stock, so importing goods does not automatically re-export them for guaranteed arbitrage. New cities start with 80 goods explicitly staged at the west border road. Unlocated legacy/salvaged stock remains usable for local purchases, is labeled separately and generates no fabricated truck trips.
+
+Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; persistent road queues/congestion, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
 
 ## Verification
 
@@ -111,6 +117,8 @@ CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:commute-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:goods-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:gateway-goods-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:crossings-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:expressways-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:backend-browser
@@ -127,6 +135,7 @@ See [verification evidence](reports/verification.md) and the [fresh Go-backend p
 ## Source
 
 - `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`, `migration.go`: core native simulation.
+- `goods.go`, `goods_imports.go`, `freight.go`: located inventory, connected road delivery, paid gateway imports and conserved railway freight.
 - `pollution.go`, `labor.go`, `tourism.go`, `airseaspace.go`, `landscaping.go`: pollution meters/overlays, labor/resentment/unrest, tourism/venues/events, maritime/aviation/space sector, and terrain grading/landscaping.
 - `server.go`, `persistence.go`, `store_lock.go`, `assets.go`, `benchmark.go`, `main.go`: authoritative API/clock, durable Linux storage, embedded assets and benchmarks.
 - `game/app.mjs`, `game/style.css`, `index.html`: renderer and command client; `game/catalog.json`: server-provided tool metadata.
