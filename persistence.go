@@ -411,7 +411,7 @@ func validateReports(w *World) error {
 			return bad
 		}
 		for _, line := range r.Lines {
-			if !linePattern.MatchString(line.ID) || line.Passengers < 0 || line.Capacity < 0 {
+			if !linePattern.MatchString(line.ID) || line.Passengers < 0 || line.Capacity < 0 || line.ImmigrationPassengers < 0 || line.ImmigrationPassengers > line.Passengers || line.Passengers > line.Capacity {
 				return bad
 			}
 		}

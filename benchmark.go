@@ -46,6 +46,22 @@ func DenseWorld() *World {
 	}
 	return w
 }
+
+// Preserve the dense workload while adding a serviced metro corridor. This is
+// still a synthetic stress case, not evidence of a sustainable large city.
+func DenseTransitWorld() *World {
+	w := DenseWorld()
+	for _, x := range []int{20, 80} {
+		t := &w.Tiles[63*Size+x]
+		t.Building = "stationMetro"
+		t.Pop = 0
+	}
+	for x := 20; x <= 80; x++ {
+		w.Tiles[64*Size+x].Track = "metro"
+	}
+	return w
+}
+
 func runBenchmark(months int) {
 	if months < 1 || months > 120 {
 		months = 30

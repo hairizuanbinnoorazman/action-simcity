@@ -571,6 +571,9 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 					if kind == "busStop" && ct.Road != "" {
 						return failure("Place a Bus/BRT stop on clear land beside a local road.")
 					}
+					if (def.Mode == "rail" || def.Mode == "metro" || def.Mode == "lrt" || def.Mode == "tram") && ct.Building == "" && ct.PartOf == 0 {
+						return failure("Place " + def.Name + " on clear land beside a local road and matching track; metro may run underneath the station.")
+					}
 					return failure("Tile is occupied.")
 				}
 				if absInt(TileElevation(ct)-baseElev) > 0 {

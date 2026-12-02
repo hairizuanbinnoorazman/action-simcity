@@ -19,6 +19,7 @@ try{
  for(const[g,k,x,y]of [['Direct build','home',27,63],['Rail','busDepot',28,63],['Rail','busStop',8,65],['Rail','busStop',35,65]]){await choose(g,k);await place(x,y);}
  await page.locator('[data-panel=guide]').click();await page.locator('[data-config=fleet]').fill('8');await page.locator('[data-apply-line]').click();await settled(page);await step();
  const beforeHold=(await snap()).population;
+ await page.locator('[data-config=fleet]').fill('0');await page.locator('[data-apply-line]').click();await settled(page);
  await step();w=await snap();assert.equal(w.last.immigration.settled,0);assert.ok(w.last.immigration.waiting>0);assert.equal(w.population,beforeHold);assert.ok(w.immigration.queue.length>0);
  await page.locator('#save').click();await settled(page);const saved=await snap();await step();await page.locator('#load').click();await settled(page);w=await snap();assert.deepEqual(w.immigration,saved.immigration);assert.deepEqual(w.last.immigration,saved.last.immigration);
  await page.locator('[data-config=fleet]').fill('0');await page.locator('[data-apply-line]').click();await settled(page);

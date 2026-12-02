@@ -339,9 +339,10 @@ func ConfigureLine(w *World, id string, fleet, fare int) Result {
 }
 
 type RouteLineStats struct {
-	ID         string `json:"id"`
-	Passengers int    `json:"passengers"`
-	Capacity   int    `json:"capacity"`
+	ImmigrationPassengers int    `json:"immigrationPassengers,omitempty"`
+	ID                    string `json:"id"`
+	Passengers            int    `json:"passengers"`
+	Capacity              int    `json:"capacity"`
 }
 type Journey struct {
 	Home    int      `json:"home"`
@@ -371,8 +372,9 @@ type TransportReport struct {
 	Journeys           []Journey        `json:"journeys"`
 }
 type ride struct {
-	line string
-	path []int
+	from, to int
+	line     string
+	path     []int
 }
 type routeEdge struct {
 	to       int
@@ -530,10 +532,10 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 			} else {
 				cost = railLegMinutes(w, leg.Path, l.Mode)
 			}
-			add(onboard[leg.From], onboard[leg.To], cost, &ride{l.ID, leg.Path}, "")
+			add(onboard[leg.From], onboard[leg.To], cost, &ride{line: l.ID, path: leg.Path, from: leg.From, to: leg.To}, "")
 			reversed := append([]int{}, leg.Path...)
 			reverseInts(reversed)
-			add(onboard[leg.To], onboard[leg.From], cost, &ride{l.ID, reversed}, "")
+			add(onboard[leg.To], onboard[leg.From], cost, &ride{line: l.ID, path: reversed, from: leg.To, to: leg.From}, "")
 		}
 	}
 
@@ -647,7 +649,7 @@ func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
 	}
 	return path, lines, boardings
 }
-func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[int]int) {
+func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string]int) (*TransportReport, map[int]int) {
 	jobs := make([]int, len(a.Groups))
 	hasJobs := false
 	for i, g := range a.Groups {
@@ -658,10 +660,14 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 	positions := a.Jobs
 	r := &TransportReport{JobPositions: &positions, WorkersByComponent: map[int]int{}, Lines: []RouteLineStats{}, Journeys: []Journey{}}
 	for i, l := range a.Lines {
-		slots[l.ID] = l.Capacity
+		reserved := 0
+		if len(immigration) > 0 {
+			reserved = minInt(l.Capacity*2, maxInt(0, immigration[0][l.ID]))
+		}
+		slots[l.ID] = l.Capacity*2 - reserved
 		lineIndex[l.ID] = i
 		r.OperatingCost += l.OperatingCost
-		r.Lines = append(r.Lines, RouteLineStats{l.ID, 0, l.Capacity * 2})
+		r.Lines = append(r.Lines, RouteLineStats{ID: l.ID, Passengers: reserved, ImmigrationPassengers: reserved, Capacity: l.Capacity * 2})
 	}
 	if !growth {
 		r.CarPasses = map[int]float64{}
@@ -771,7 +777,7 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 					}
 					available := remaining
 					for _, id := range order {
-						available = minInt(available, slots[id]/usage[id])
+						available = minInt(available, slots[id]/(2*usage[id]))
 					}
 					count := minInt(remaining, minInt(jobs[dest], available))
 					if count == 0 {
@@ -806,7 +812,7 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 					weightedTime += minutes * float64(count)
 					for _, id := range order {
 						n := usage[id]
-						slots[id] -= count * n
+						slots[id] -= count * 2 * n
 						r.Lines[lineIndex[id]].Passengers += count * 2 * n
 						r.Fares += float64(count * 2 * n * a.Lines[lineIndex[id]].Fare)
 					}

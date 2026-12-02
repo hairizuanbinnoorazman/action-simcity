@@ -9,7 +9,12 @@ import (
 // Fixed iteration counts make before/after profiles comparable on the same city.
 // This excludes HTTP, persistence, rendering and civic-heavy workloads.
 func BenchmarkDenseStep(b *testing.B) {
-	w := DenseWorld()
+	benchmarkStepWorld(b, DenseWorld(), false)
+}
+
+func BenchmarkDenseTransitStep(b *testing.B) { benchmarkStepWorld(b, DenseTransitWorld(), true) }
+
+func benchmarkStepWorld(b *testing.B, w *World, requireTransit bool) {
 	for i := 0; i < 3; i++ {
 		Step(w)
 	}
@@ -19,6 +24,13 @@ func BenchmarkDenseStep(b *testing.B) {
 		Step(w)
 	}
 	b.StopTimer()
+	if requireTransit && (w.Last.Transport == nil || len(w.Last.Transport.Lines) == 0) {
+		b.Fatal("dense transit fixture lost its service")
+	}
+	b.ReportMetric(float64(Population(w)), "residents")
+	if w.Last.Transport != nil {
+		b.ReportMetric(float64(len(w.Last.Transport.Lines)), "lines")
+	}
 	if path := os.Getenv("CITY_BENCHMARK_SAVE"); path != "" {
 		if err := ValidateWorld(w); err != nil {
 			b.Fatal(err)

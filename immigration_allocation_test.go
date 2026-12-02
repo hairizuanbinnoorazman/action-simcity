@@ -13,7 +13,9 @@ func admissionMonth(t *testing.T, w *World, wanted map[int]int) *ImmigrationRepo
 	w.Month++
 	movement.After = Population(w)
 	w.Population = movement.After
-	tr := &TransportReport{ImmigrationPasses: r.RoadPasses}
+	tr, _ := PlanTransport(w, Analyze(w), false, r.TransitBoardings)
+	tr.ImmigrationPasses = r.RoadPasses
+	tr.Fares += r.TransitFares
 	traffic := StepTraffic(w, tr, nil)
 	w.Last = Last{Immigration: r, Migration: movement, Transport: tr, Traffic: traffic}
 	if err := ValidateWorld(w); err != nil {

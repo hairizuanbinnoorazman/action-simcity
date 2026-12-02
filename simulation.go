@@ -112,7 +112,11 @@ func Step(w *World) *Analysis {
 			}
 		}
 	}
-	immigration := AllocateImmigration(w, a, wanted, movement)
+	var currentTransport *TransportReport
+	if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
+		currentTransport, _ = PlanTransport(w, a, false)
+	}
+	immigration := AllocateImmigration(w, a, wanted, movement, currentTransport)
 	population := Population(w)
 	foodNeed := float64(population) * .12
 	served := math.Min(w.Food, foodNeed)
@@ -145,7 +149,8 @@ func Step(w *World) *Analysis {
 	if freight != nil {
 		freight.RoadSales = roadSold
 	}
-	transport, _ := PlanTransport(w, a, false)
+	transport, _ := PlanTransport(w, a, false, immigration.TransitBoardings)
+	transport.Fares += immigration.TransitFares
 	transport.ImmigrationPasses = immigration.RoadPasses
 	firePopulation := map[int]int{}
 	for i := range w.Tiles {
