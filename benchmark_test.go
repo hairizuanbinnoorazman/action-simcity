@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"runtime/pprof"
 	"testing"
 )
 
@@ -14,9 +15,44 @@ func BenchmarkDenseStep(b *testing.B) {
 
 func BenchmarkDenseTransitStep(b *testing.B) { benchmarkStepWorld(b, DenseTransitWorld(), true) }
 
+// First-update routing includes initial immigration bookings, which warm-up
+// intentionally excludes from the steady benchmarks. Fixture creation is untimed.
+func BenchmarkDenseFirstStep(b *testing.B)        { benchmarkFirstStep(b, DenseWorld, false) }
+func BenchmarkDenseTransitFirstStep(b *testing.B) { benchmarkFirstStep(b, DenseTransitWorld, true) }
+func benchmarkFirstStep(b *testing.B, create func() *World, requireTransit bool) {
+	b.StopTimer()
+	b.ReportAllocs()
+	var w *World
+	for n := 0; n < b.N; n++ {
+		w = create()
+		b.StartTimer()
+		Step(w)
+		b.StopTimer()
+	}
+	finishBenchmarkWorld(b, w, requireTransit)
+}
+
 func benchmarkStepWorld(b *testing.B, w *World, requireTransit bool) {
 	for i := 0; i < 3; i++ {
 		Step(w)
+	}
+	var profile *os.File
+	if path := os.Getenv("CITY_BENCHMARK_TIMED_CPU"); path != "" {
+		var err error
+		profile, err = os.Create(path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err = pprof.StartCPUProfile(profile); err != nil {
+			profile.Close()
+			b.Fatal(err)
+		}
+		defer func() {
+			if profile != nil {
+				pprof.StopCPUProfile()
+				profile.Close()
+			}
+		}()
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -24,6 +60,17 @@ func benchmarkStepWorld(b *testing.B, w *World, requireTransit bool) {
 		Step(w)
 	}
 	b.StopTimer()
+	if profile != nil {
+		pprof.StopCPUProfile()
+		if err := profile.Close(); err != nil {
+			b.Fatal(err)
+		}
+		profile = nil
+	}
+	finishBenchmarkWorld(b, w, requireTransit)
+}
+
+func finishBenchmarkWorld(b *testing.B, w *World, requireTransit bool) {
 	if requireTransit && (w.Last.Transport == nil || len(w.Last.Transport.Lines) == 0) {
 		b.Fatal("dense transit fixture lost its service")
 	}

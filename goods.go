@@ -169,6 +169,8 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
 	car           bool
+	costs         []float64
+	costsCar      bool
 	w             *World
 	dist          []float64
 	prev          []int
@@ -208,21 +210,40 @@ func lorryStep(t Tile) float64 {
 	}
 	return speed + roadCrossingWait(t)
 }
+
+// Roads and published congestion stay fixed for a router's monthly pass.
+// Keep this cache private to the pass; commands and future months get a fresh
+// router so road upgrades, crossings and queue changes are always re-read.
 func (r *goodsRouter) stepCost(i int) float64 {
+	if r.costs == nil {
+		r.costs = make([]float64, Count)
+		r.costsCar = r.car
+	} else if r.costsCar != r.car {
+		clear(r.costs)
+		r.costsCar = r.car
+	}
+	if cost := r.costs[i]; cost > 0 {
+		return cost
+	}
+	cost := 0.0
 	if !r.car {
-		return lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
+		cost = lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
+	} else {
+		cost = .8
+		switch r.w.Tiles[i].Road {
+		case "highway":
+			cost = .3
+		case "ramp":
+			cost = .65
+		case "busLane":
+			cost = 1.2
+		}
+		cost = cost + roadCrossingWait(r.w.Tiles[i]) + trafficDelay(r.w, i, "car")
 	}
-	cost := .8
-	switch r.w.Tiles[i].Road {
-	case "highway":
-		cost = .3
-	case "ramp":
-		cost = .65
-	case "busLane":
-		cost = 1.2
-	}
-	return cost + roadCrossingWait(r.w.Tiles[i]) + trafficDelay(r.w, i, "car")
+	r.costs[i] = cost
+	return cost
 }
+
 func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	starts, ends := r.frontage(from), r.frontage(to)
 	if len(starts) == 0 || len(ends) == 0 {
@@ -423,7 +444,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	}
 	r.heap = r.heap[:0]
 	for _, end := range ends {
-		r.dist[end] = lorryStep(r.w.Tiles[end]) + trafficDelay(r.w, end, "freight")
+		r.dist[end] = r.stepCost(end)
 		r.prev[end] = end
 		r.heap.push(heapEntry{r.dist[end], end})
 	}

@@ -149,7 +149,15 @@ func Step(w *World) *Analysis {
 	if freight != nil {
 		freight.RoadSales = roadSold
 	}
-	transport, _ := PlanTransport(w, a, false, immigration.TransitBoardings)
+	var transport *TransportReport
+	// Cargo handling does not change population or the fixed analysis. Reuse the
+	// pre-arrival commuter allocation only if arrivals and food loss changed none
+	// of its workers; otherwise recompute with the new residents and reservations.
+	if currentTransport != nil && immigration.Settled == 0 && !foodShortage {
+		transport = currentTransport
+	} else {
+		transport, _ = PlanTransport(w, a, false, immigration.TransitBoardings)
+	}
 	transport.Fares += immigration.TransitFares
 	transport.ImmigrationPasses = immigration.RoadPasses
 	firePopulation := map[int]int{}

@@ -573,6 +573,7 @@ function goodsInspector(anchor) {
   }
   if(t.building==='freightTerminal') text+='<br>Freight service · live: '+escHtml(analysis.freight?.terminals.find(f=>f.tile===anchor)?.reason||'No available freight service');
   if(t.building==='factory') text+='<br>Output when operational: '+(world.tech?14:10)*(world.tiles[anchor].level||1)+' goods/month. Stock remains at this factory until consumed or transferred.';
+  if(t.building==='factory') text+='<br>Road status is local frontage. Factory operation does not guarantee customer access; isolated goods may stockpile while other sources supply shops.';
   const unlocated=world.last.goodsLogistics?.unlocatedPurchases?.[anchor]||0;
   if(unlocated) text+=`<br>Last month: ${fmt(unlocated)} goods bought from unlocated legacy/salvaged stock; no truck origin claimed.`;
   const samples=(world.last.goodsLogistics?.movements||[]).filter(m=>m.from===anchor||m.to===anchor);

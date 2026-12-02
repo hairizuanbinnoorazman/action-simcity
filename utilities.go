@@ -208,7 +208,7 @@ func emptyFlow() flowResult {
 
 type flowGraph struct {
 	head, to, next                 []int
-	capacity, initial              []float64
+	capacity                       []float64
 	level, queue, arc, nodes, path []int
 	limit                          []float64
 }
@@ -219,7 +219,6 @@ func (f *flowGraph) edge(from, to int, capacity float64) int {
 	f.to = append(f.to, to, from)
 	f.next = append(f.next, f.head[from], f.head[to])
 	f.capacity = append(f.capacity, capacity, 0)
-	f.initial = append(f.initial, capacity, 0)
 	f.head[from] = i
 	f.head[to] = i + 1
 	return i
@@ -346,7 +345,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		}
 	}
 	edgeCapacity *= 2 // Every forward edge has a residual reverse edge.
-	f := &flowGraph{head: make([]int, 0, nodeCapacity), to: make([]int, 0, edgeCapacity), next: make([]int, 0, edgeCapacity), capacity: make([]float64, 0, edgeCapacity), initial: make([]float64, 0, edgeCapacity)}
+	f := &flowGraph{head: make([]int, 0, nodeCapacity), to: make([]int, 0, edgeCapacity), next: make([]int, 0, edgeCapacity), capacity: make([]float64, 0, edgeCapacity)}
 	source, sink := f.node(), f.node()
 	inputs, outputs := make([]int, Count), make([]int, Count)
 	for i := range inputs {
@@ -438,7 +437,6 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 			c := sorted[end]
 			e := receivers[c.i]
 			f.capacity[e] += c.amount
-			f.initial[e] += c.amount
 			end++
 		}
 		// Live generation/pumping serves each priority tier before reserves are opened.
