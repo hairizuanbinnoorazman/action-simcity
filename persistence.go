@@ -226,6 +226,15 @@ func ValidateWorld(w *World) error {
 	if err := validateZoning(w); err != nil {
 		return err
 	}
+	if w.Last.Goods != nil && w.Last.Goods.Factories != nil {
+		produced := 0.0
+		for _, f := range w.Last.Goods.Factories {
+			produced += f.Produced
+		}
+		if math.Abs(produced-w.Last.GoodsProduction) > 1e-6 {
+			return fmt.Errorf("factory production does not reconcile")
+		}
+	}
 	if err := validateGoodsReport(w.Last.Goods); err != nil {
 		return err
 	}

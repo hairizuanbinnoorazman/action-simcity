@@ -28,7 +28,7 @@ try{
  await page.locator('[data-panel=guide]').click();assert.match(await page.locator('#panel-content').innerText(),/Goods origins & road deliveries/);
  await page.locator('#panel-content details').filter({hasText:'Last month’s road delivery sample'}).locator('summary').click();
  const inspect=page.locator('#panel-content button').filter({hasText:'From Industry (23, 63)'});
- await inspect.click();assert.equal(await page.locator('.tool.active').getAttribute('data-tool'),'inspect');assert.match(await page.locator('#inspector').innerText(),/Output when operational: 10 goods/);assert.match(await page.locator('#inspector').innerText(),/local frontage.*customer access/);
+ await inspect.click();assert.equal(await page.locator('.tool.active').getAttribute('data-tool'),'inspect');assert.match(await page.locator('#inspector').innerText(),/Next output preview: 10 \/ 10 goods/);assert.match(await page.locator('#inspector').innerText(),/local frontage.*customer access/);
  await choose('Tools','bulldoze');await place(25,64);await step();w=await snap();assert.equal(w.last.goodsLogistics.delivered,0);assert.equal(w.last.goodsLogistics.unmet,3);assert.deepEqual(w.last.goodsLogistics.roadPasses,{});
  await page.locator('#tile-x').fill('26');await page.locator('#tile-y').fill('63');await page.locator('#go').click();assert.match(await page.locator('#inspector').innerText(),/3 goods unmet last month/);
  await page.locator('[data-panel=strategy]').click();await page.locator('#goods-amount').fill('60');await page.locator('#order-goods').click();await settled(page);w=await snap();const beforeRefund=w.money;

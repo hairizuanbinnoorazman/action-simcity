@@ -120,7 +120,7 @@
       "upkeep": 4,
       "color": "#d99e59",
       "sector": "industry",
-      "hint": "Provides 24 jobs and produces goods. Needs road, power and water. Emits air, noise and soil pollution."
+      "hint": "Provides 24 jobs and produces goods. Needs road, power and water. Emits air, noise and soil pollution. Output storage holds 60 goods per density level; production pauses when full. Connect customers or freight collection to free space."
     },
     "farm": {
       "name": "Farm",

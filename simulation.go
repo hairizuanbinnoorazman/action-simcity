@@ -13,7 +13,6 @@ func Step(w *World) *Analysis {
 	labs := 0
 	goods := newGoodsReport(w)
 	advanceGoodsImports(w, a, goods)
-	goodsByFactory := map[int]float64{}
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
 		if t.Road != "" {
@@ -49,12 +48,9 @@ func Step(w *World) *Analysis {
 		case "farm":
 			foodProduction += 24
 		case "factory":
-			produced := 10.0
-			if w.Tech {
-				produced = 14
-			}
-			produced *= float64(BuildingLevel(*t))
-			goodsByFactory[i] = produced
+			f := a.Factories[i]
+			produced := f.Next
+			goods.Factories[i] = FactoryProduction{Before: f.Stored, Capacity: f.Capacity, Potential: f.Nominal, Produced: produced, Blocked: f.Nominal - produced}
 			goodsProduction += produced
 			addGoodsStock(w, i, "factory", produced)
 		case "lab":
@@ -136,7 +132,7 @@ func Step(w *World) *Analysis {
 	railSold := 0.0
 	if freight != nil {
 		railSold = freight.RailSales
-		DispatchFreight(w, a, goodsByFactory, freight, goods)
+		DispatchFreight(w, a, factoryStocks(w), freight, goods)
 		upkeep += freight.OperatingCost
 	}
 	roadSold := 0.0

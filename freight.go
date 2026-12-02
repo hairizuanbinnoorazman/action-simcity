@@ -234,13 +234,13 @@ func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightRepo
 
 // DispatchFreight reserves only this month's output from factories on the source
 // road component. Passenger lines never qualify as a cargo connection.
-func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *FreightReport, goods *GoodsReport) {
+func DispatchFreight(w *World, a *Analysis, available map[int]float64, r *FreightReport, goods *GoodsReport) {
 	if r == nil {
 		return
 	}
 	terminals := []int{}
 	production := map[int]float64{}
-	for factory, amount := range produced {
+	for factory, amount := range available {
 		if terminal, ok := r.catchments[factory]; ok {
 			production[terminal] += amount
 		}
@@ -285,13 +285,13 @@ func DispatchFreight(w *World, a *Analysis, produced map[int]float64, r *Freight
 
 			requested := amount
 			amount = 0
-			// Draw only remaining actual factory output, once, with a drayage path.
+			// Draw only located factory stock, including earlier output, once, with a drayage path.
 			for factory := range w.Tiles {
-				if r.catchments[factory] != from || produced[factory] <= 0 {
+				if r.catchments[factory] != from || available[factory] <= 0 {
 					continue
 				}
-				moved := deliverGoods(w, a, goods, from, math.Min(requested-amount, produced[factory]), "rail first mile", false, factory)
-				produced[factory] -= moved
+				moved := deliverGoods(w, a, goods, from, math.Min(requested-amount, available[factory]), "rail first mile", false, factory)
+				available[factory] -= moved
 				amount += moved
 				if amount >= requested-1e-7 {
 					break

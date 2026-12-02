@@ -54,7 +54,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
 | Local roads, bike avenues, standalone walking/cycling paths and path bridges, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; monthly road-pressure queues and routing delays; lane-level physics, grade separation and collisions remain unfinished |
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
-| Located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no physical road-cargo queues; monthly road pressure feeds back into routing |
+| Finite factory output stores, located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no physical road-cargo queues; monthly road pressure feeds back into routing |
 | Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
 | Painted R/C/I zoning, demand-led delayed private construction, density limits/upgrades, utility forecasts and abandonment/recovery; housing, reachable employment and production | Aggregate developer demand, reference private construction values and city-paid building upkeep; no private finance/material construction chain or wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
@@ -91,6 +91,8 @@ New factory output is located at its actual producer; ordinary shop/mall deliver
 
 Imports in **Strategy** are paid on order and arrive at the selected outside road (2 months, $6/good, 48/month unloading), cargo port (3 months, $5/good, 24/month) or cargo airport (1 month, $8/good, 12/month). Unavailable gateways hold imports; cancel undelivered quantities for a refund. Cargo exports use factory-origin stock, so importing goods does not automatically re-export them for guaranteed arbitrage. New cities start with 80 goods explicitly staged at the west border road. Unlocated legacy/salvaged stock remains usable for local purchases, is labeled separately and generates no fabricated truck trips.
 
+Factory output stores hold 60 goods per density level. Full stores stop production; customer or freight collection frees space for the next monthly update. Inspect factories for live storage and output previews, plus completed-month storage holds. Old stock above capacity is preserved.
+
 Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; physical trip/cargo queues, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
 
 
@@ -111,7 +113,7 @@ go test -race ./...
 go run . -benchmark 30
 ```
 
-Go tests cover native mechanics, five behavior-parity fixtures, persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
+Go tests cover native mechanics, five legacy comparison fixtures (including explicit finite-output/revenue differences in the no-shop case), persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
 
 For repeatable allocation profiling, use `go test -run '^$' -bench '^BenchmarkDenseStep$' -benchtime=10x -count=3`. It warms the synthetic city for three months and measures months 4–13. Keep the same iteration count for comparisons: the city evolves and can develop severe unrest. Add `-cpuprofile /tmp/civic.cpu -memprofile /tmp/civic.mem` for Go profiles. `CITY_BENCHMARK_SAVE=/tmp/civic.json` optionally exports the final valid city for UI import or state comparison. Compare complete saved results with `node tests/compare-saves.mjs before.json after.json` (absolute numeric tolerance 1e-7; array order and all other values are exact).
 
@@ -137,6 +139,7 @@ CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:shared-paths-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:goods-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:manufacturing-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:gateway-goods-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:crossings-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:expressways-browser

@@ -26,14 +26,15 @@ type GoodsDemand struct {
 	Purpose string  `json:"purpose"`
 }
 type GoodsReport struct {
-	ImportsByGateway   map[int]float64 `json:"importsByGateway,omitempty"`
-	UnmetBySite        map[int]float64 `json:"unmetBySite,omitempty"`
-	UnlocatedPurchases map[int]float64 `json:"unlocatedPurchases,omitempty"`
-	Unmet              float64         `json:"unmet"`
-	Unsupplied         []GoodsDemand   `json:"unsupplied"`
-	Imported           float64         `json:"imported"`
-	Delivered          float64         `json:"delivered"`
-	UnlocatedUsed      float64         `json:"unlocatedUsed"`
+	Factories          map[int]FactoryProduction `json:"factories,omitempty"`
+	ImportsByGateway   map[int]float64           `json:"importsByGateway,omitempty"`
+	UnmetBySite        map[int]float64           `json:"unmetBySite,omitempty"`
+	UnlocatedPurchases map[int]float64           `json:"unlocatedPurchases,omitempty"`
+	Unmet              float64                   `json:"unmet"`
+	Unsupplied         []GoodsDemand             `json:"unsupplied"`
+	Imported           float64                   `json:"imported"`
+	Delivered          float64                   `json:"delivered"`
+	UnlocatedUsed      float64                   `json:"unlocatedUsed"`
 	// All movements count here, even when the display sample is full. Six goods
 	// per lorry load, plus an empty return, expressed as monthly pass equivalents.
 	RoadPasses map[int]float64 `json:"roadPasses"`
@@ -43,7 +44,7 @@ type GoodsReport struct {
 }
 
 func newGoodsReport(w *World) *GoodsReport {
-	return &GoodsReport{RoadPasses: map[int]float64{}, Movements: []GoodsMovement{}, router: newGoodsRouter(w), shopSales: map[int]float64{}}
+	return &GoodsReport{Factories: map[int]FactoryProduction{}, RoadPasses: map[int]float64{}, Movements: []GoodsMovement{}, router: newGoodsRouter(w), shopSales: map[int]float64{}}
 }
 func locatedGoods(w *World) float64 {
 	total := 0.0
@@ -342,6 +343,9 @@ func validateGoodsStocks(w *World) error {
 func validateGoodsReport(r *GoodsReport) error {
 	if r == nil {
 		return nil
+	}
+	if err := validateFactoryProduction(r.Factories); err != nil {
+		return err
 	}
 	for _, v := range []float64{r.Delivered, r.UnlocatedUsed, r.Imported, r.Unmet} {
 		if !finite(v) || v < 0 || v > 1e12 {

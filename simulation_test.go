@@ -73,6 +73,16 @@ func TestReferenceParity(t *testing.T) {
 			raw, _ := json.Marshal(summary)
 			var normalized map[string]any
 			_ = json.Unmarshal(raw, &normalized)
+			// The historical JS model has unlimited output storage. This 12-month
+			// no-shop fixture now fills its factory at 60 instead of making 120.
+			// Its $2/good production revenue falls by $120 in total and $20
+			// in the last month. Keep every other parity field unchanged; native storage tests cover
+			// the new cap, sales recovery, density, research and rail collection.
+			if c.Name == "civic-research" {
+				c.Expected["goods"] = c.Expected["goods"].(float64) - 60
+				c.Expected["money"] = c.Expected["money"].(float64) - 60*2
+				c.Expected["income"] = c.Expected["income"].(float64) - 10*2
+			}
 			compareJSON(t, "", normalized, c.Expected)
 		})
 	}

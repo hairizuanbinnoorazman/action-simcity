@@ -713,26 +713,27 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
-	PassengerGateways []PassengerGateway `json:"passengerGateways"`
-	Traffic           *TrafficAnalysis   `json:"traffic,omitempty"`
-	Zones             *ZoneAnalysis      `json:"zones,omitempty"`
-	Highways          *HighwayAnalysis   `json:"highways,omitempty"`
-	Freight           *FreightAnalysis   `json:"freight,omitempty"`
-	Workforce         int                `json:"workforce"`
-	Groups            []RoadGroup        `json:"groups"`
-	Status            map[int]*Status    `json:"status"`
-	Lines             []Line             `json:"lines"`
-	RoadLabels        []int              `json:"roadLabels"`
-	Population        int                `json:"population"`
-	Jobs              int                `json:"jobs"`
-	External          bool               `json:"external"`
-	Active            int                `json:"active"`
-	Utilities         UtilityAnalysis    `json:"utilities"`
-	Transfer          TransferPreview    `json:"transfer"`
-	Pollution         *PollutionAnalysis `json:"pollution,omitempty"`
-	Labor             *LaborReport       `json:"labor,omitempty"`
-	Tourism           *TourismAnalysis   `json:"tourism,omitempty"`
-	Space             *SpaceAnalysis     `json:"space,omitempty"`
+	Factories         map[int]FactoryStorage `json:"factories,omitempty"`
+	PassengerGateways []PassengerGateway     `json:"passengerGateways"`
+	Traffic           *TrafficAnalysis       `json:"traffic,omitempty"`
+	Zones             *ZoneAnalysis          `json:"zones,omitempty"`
+	Highways          *HighwayAnalysis       `json:"highways,omitempty"`
+	Freight           *FreightAnalysis       `json:"freight,omitempty"`
+	Workforce         int                    `json:"workforce"`
+	Groups            []RoadGroup            `json:"groups"`
+	Status            map[int]*Status        `json:"status"`
+	Lines             []Line                 `json:"lines"`
+	RoadLabels        []int                  `json:"roadLabels"`
+	Population        int                    `json:"population"`
+	Jobs              int                    `json:"jobs"`
+	External          bool                   `json:"external"`
+	Active            int                    `json:"active"`
+	Utilities         UtilityAnalysis        `json:"utilities"`
+	Transfer          TransferPreview        `json:"transfer"`
+	Pollution         *PollutionAnalysis     `json:"pollution,omitempty"`
+	Labor             *LaborReport           `json:"labor,omitempty"`
+	Tourism           *TourismAnalysis       `json:"tourism,omitempty"`
+	Space             *SpaceAnalysis         `json:"space,omitempty"`
 }
 type TransferPreview struct {
 	FoodReserve    int `json:"foodReserve"`
@@ -1099,6 +1100,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	reserve := int(math.Ceil(float64(a.Population) * .12 * 3))
 	a.Transfer = TransferPreview{reserve, maxInt(0, int(math.Floor(w.Food))-reserve), maxInt(0, int(math.Floor(w.Goods))), 2}
 
+	a.Factories = AnalyzeFactories(w, a)
 	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
 	a.Tourism = AnalyzeTourism(w, a)
 	a.Space = AnalyzeSpace(w, a)
