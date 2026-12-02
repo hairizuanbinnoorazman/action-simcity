@@ -217,7 +217,9 @@ func Step(w *World) *Analysis {
 	report := a.Utilities.Report
 	goods.router = nil
 	goods.shopSales = nil
+	traffic := StepTraffic(w, transport, goods)
 	w.Last = Last{
+		Traffic:          traffic,
 		Goods:            goods,
 		Freight:          freight,
 		Migration:        movement,

@@ -83,6 +83,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	Traffic          *TrafficReport   `json:"traffic,omitempty"`
 	Zones            *ZoneReport      `json:"zones,omitempty"`
 	Goods            *GoodsReport     `json:"goodsLogistics,omitempty"`
 	Freight          *FreightReport   `json:"freight,omitempty"`
@@ -106,6 +107,7 @@ type Last struct {
 	Space            *SpaceReport     `json:"space,omitempty"`
 }
 type World struct {
+	Traffic              *TrafficState         `json:"traffic,omitempty"`
 	ZoneCursor           int                   `json:"zoneCursor,omitempty"`
 	GoodsImports         []GoodsImport         `json:"goodsImports,omitempty"`
 	NextGoodsImportID    int                   `json:"nextGoodsImportId,omitempty"`
@@ -141,16 +143,18 @@ type World struct {
 	Space                *SpaceState           `json:"space,omitempty"`
 }
 type Tool struct {
-	Name      string  `json:"name"`
-	Cost      float64 `json:"cost"`
-	Upkeep    float64 `json:"upkeep,omitempty"`
-	Kind      string  `json:"kind,omitempty"`
-	Field     string  `json:"field,omitempty"`
-	Color     string  `json:"color"`
-	Hint      string  `json:"hint"`
-	Mode      string  `json:"mode,omitempty"`
-	Footprint [2]int  `json:"footprint,omitempty"`
-	Sector    string  `json:"sector,omitempty"`
+	TrafficCapacity float64 `json:"trafficCapacity,omitempty"`
+	TransitCapacity float64 `json:"transitCapacity,omitempty"`
+	Name            string  `json:"name"`
+	Cost            float64 `json:"cost"`
+	Upkeep          float64 `json:"upkeep,omitempty"`
+	Kind            string  `json:"kind,omitempty"`
+	Field           string  `json:"field,omitempty"`
+	Color           string  `json:"color"`
+	Hint            string  `json:"hint"`
+	Mode            string  `json:"mode,omitempty"`
+	Footprint       [2]int  `json:"footprint,omitempty"`
+	Sector          string  `json:"sector,omitempty"`
 }
 type Catalog struct {
 	Tools      map[string]Tool     `json:"tools"`
@@ -273,6 +277,12 @@ func NewWorld() *World {
 func (w *World) Clone() *World {
 	c := *w
 	c.Tiles = append([]Tile(nil), w.Tiles...)
+	if w.Traffic != nil {
+		s := *w.Traffic
+		s.Queues = copyMap(w.Traffic.Queues)
+		s.Cancelled = copyMap(w.Traffic.Cancelled)
+		c.Traffic = &s
+	}
 	c.GoodsStocks = append([]GoodsStock{}, w.GoodsStocks...)
 	c.GoodsImports = append([]GoodsImport{}, w.GoodsImports...)
 	if w.Freight != nil {
@@ -444,6 +454,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		} else if t.Track != "" {
 			t.Track = ""
 		} else if t.Road != "" {
+			cancelRoadTraffic(w, idx)
 			t.Road = ""
 		} else if t.Surface != "" {
 			t.Surface = ""
@@ -550,6 +561,9 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 					return failure("Building footprint requires dry land.")
 				}
 				if ct.Road != "" || ct.Building != "" || ct.PartOf > 0 || (ct.Track != "" && ct.Track != "metro") {
+					if kind == "busStop" && ct.Road != "" {
+						return failure("Place a Bus/BRT stop on clear land beside a local road.")
+					}
 					return failure("Tile is occupied.")
 				}
 				if absInt(TileElevation(ct)-baseElev) > 0 {
@@ -683,6 +697,7 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
+	Traffic    *TrafficAnalysis   `json:"traffic,omitempty"`
 	Zones      *ZoneAnalysis      `json:"zones,omitempty"`
 	Highways   *HighwayAnalysis   `json:"highways,omitempty"`
 	Freight    *FreightAnalysis   `json:"freight,omitempty"`
@@ -1074,6 +1089,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	a.Freight = AnalyzeFreight(w, a)
 	if fullSnapshot {
 		a.Highways = AnalyzeHighways(w)
+		a.Traffic = AnalyzeTraffic(w)
 	}
 	if fullSnapshot {
 		a.Labor = AnalyzeLabor(w, a)

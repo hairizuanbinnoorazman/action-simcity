@@ -143,6 +143,7 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 			} else if r == "highway" {
 				step = 0.75 + roadCrossingWait(w.Tiles[j])
 			}
+			step += trafficDelay(w, j, "public")
 			nd := cur.cost + step
 			if nd < dist[j] {
 				dist[j] = nd
@@ -351,6 +352,8 @@ type Journey struct {
 	Minutes float64  `json:"minutes"`
 }
 type TransportReport struct {
+	CarPasses          map[int]float64  `json:"carPasses,omitempty"`
+	PublicPasses       map[int]float64  `json:"publicPasses,omitempty"`
 	JobPositions       *int             `json:"jobPositions,omitempty"`
 	Requested          int              `json:"requested"`
 	Served             int              `json:"served"`
@@ -458,6 +461,7 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 		case "busLane":
 			network.carCosts[i] = 1.2
 		}
+		network.carCosts[i] += trafficDelay(w, i, "car")
 		network.waits[i] = roadCrossingWait(t)
 		// Match Adjacent's left/right/up/down order when shortest-path costs tie.
 		for d, delta := range [4]int{-1, 1, -Size, Size} {
@@ -658,6 +662,17 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 		r.OperatingCost += l.OperatingCost
 		r.Lines = append(r.Lines, RouteLineStats{l.ID, 0, l.Capacity * 2})
 	}
+	if !growth {
+		r.CarPasses = map[int]float64{}
+		r.PublicPasses = map[int]float64{}
+		for _, l := range a.Lines {
+			if l.Fleet > 0 && (l.Mode == "bus" || l.Mode == "brt" || l.Mode == "tram") {
+				for _, cell := range l.Path {
+					r.PublicPasses[cell] += float64(l.Fleet * 8)
+				}
+			}
+		}
+	}
 	homes := []int{}
 	for i, t := range w.Tiles {
 		if t.Building == "home" && a.Status[i] != nil {
@@ -793,6 +808,11 @@ func PlanTransport(w *World, a *Analysis, growth bool) (*TransportReport, map[in
 						slots[id] -= count * n
 						r.Lines[lineIndex[id]].Passengers += count * 2 * n
 						r.Fares += float64(count * 2 * n * a.Lines[lineIndex[id]].Fare)
+					}
+					if !growth && mode == "car" {
+						for _, cell := range path {
+							r.CarPasses[cell] += float64(count * 2)
+						}
 					}
 					if !growth && len(r.Journeys) < 120 {
 						if len(path) > 2048 {

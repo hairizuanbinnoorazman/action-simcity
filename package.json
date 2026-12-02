@@ -21,7 +21,8 @@
     "test:restart": "node tests/backend-restart.mjs",
     "test:goods-browser": "node tests/goods-browser.mjs",
     "test:gateway-goods-browser": "node tests/gateway-goods-browser.mjs",
-    "test:zoning-browser": "node tests/zoning-browser.mjs"
+    "test:zoning-browser": "node tests/zoning-browser.mjs",
+    "test:traffic-browser": "node tests/traffic-browser.mjs"
   },
   "devDependencies": {
     "playwright": "1.58.2"

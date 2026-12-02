@@ -20,7 +20,7 @@ const GROUP_LABELS = { Districts:'Zoning', 'Direct build':'Direct build (legacy)
 const at = (w, x, y) => (x >= 0 && y >= 0 && x < SIZE && y < SIZE ? w.tiles[y * SIZE + x] : null);
 const footprintOf = kind => {
   const fp = TOOLS[kind]?.footprint;
-  return fp && fp.length === 2 ? fp : [1, 1];
+  return fp && fp.length === 2 ? [Math.max(1,fp[0]),Math.max(1,fp[1])] : [1, 1];
 };
 const anchorOf = (w, i) => {
   const t = w.tiles[i];
@@ -340,7 +340,7 @@ function previewPlacement(x, y, kind) {
         if (!reason) reason = 'Requires dry land';
       } else if (ct.road || ct.building || ct.partOf || (ct.track && ct.track !== 'metro')) {
         cellBad = true;
-        if (!reason) reason = 'Tile is occupied';
+        if (!reason) reason = kind==='busStop'&&ct.road?'Place a Bus/BRT stop on clear land beside a local road':'Tile is occupied';
       } else if (tileElevation(ct) !== baseElev) {
         cellBad = true;
         if (!reason) reason = 'Uneven terrain — flatten footprint first';
@@ -509,6 +509,34 @@ function facilityIssues(kinds) {
     `<button data-incident="${i}">${escHtml(TOOLS[world.tiles[i].building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(status.reason)}`
   ).join('<br>') + '</div>';
 }
+const trafficUnits=v=>(v?.cars||0)+2*(v?.public||0)+3*(v?.freight||0);
+const trafficFmt=n=>Number(n||0).toLocaleString(undefined,{maximumFractionDigits:1});
+function trafficPanel() {
+  const a=analysis.traffic,r=world.last.traffic;
+  let text='<h3>Road traffic & congestion</h3><p class="description">Cars use 1 capacity unit, buses/trams 2 and heavy lorries 3. Freight comes from recorded deliveries. Counts are passes through road cells: a trip contributes along its entire path. Bus/BRT lanes reserve capacity for public transport. Crossings reduce road capacity by 25%.</p>';
+  text+=metric('Jammed road cells · live',a?.jammedCells||0);
+  text+='<details data-disclosure="road-capacities"><summary>Compare road capacity · units/month</summary>'+['road','avenue','busLane','highway','ramp'].map(k=>`<div class="ledger">${escHtml(TOOLS[k].name)}: ${TOOLS[k].trafficCapacity} general${TOOLS[k].transitCapacity?' + '+TOOLS[k].transitCapacity+' public-only':''}</div>`).join('')+'</details>';
+  if(r) {
+    text+=metric('New demand / all service · last month',`${trafficFmt(trafficUnits(r.arrived))} / ${trafficFmt(trafficUnits(r.served))} capacity units`)+metric('Backlog carried / cancelled · last month',`${trafficFmt(trafficUnits(r.after))} / ${trafficFmt(trafficUnits(r.cancelled))} units`);
+    text+=`<div class="ledger" id="traffic-equation">Previous backlog + new demand = all service + carried backlog + cancellations<br>${trafficFmt(trafficUnits(r.before))} + ${trafficFmt(trafficUnits(r.arrived))} = ${trafficFmt(trafficUnits(r.served))} + ${trafficFmt(trafficUnits(r.after))} + ${trafficFmt(trafficUnits(r.cancelled))} rounded capacity units.<br>Service can exceed new demand while old requests drain.</div>`;
+    text+=`<div class="ledger">Last month’s pass requests · car / bus+tram / lorry<br>${trafficFmt(r.arrived.cars)} / ${trafficFmt(r.arrived.public)} / ${trafficFmt(r.arrived.freight)}<br>Outstanding after service · ${trafficFmt(r.after.cars)} / ${trafficFmt(r.after.public)} / ${trafficFmt(r.after.freight)}</div>`;
+  } else text+='<p class="description">Advance a month to measure actual car commutes, operated public fleets and sourced freight.</p>';
+  const roadServices=analysis.lines.filter(l=>['bus','brt','tram'].includes(l.mode));
+  if(roadServices.length)text+='<h3>Road service utilization</h3><p class="description">Empty operated vehicles still use road capacity. Compare last-month rides with the current fleet before adding vehicles.</p>';
+  for(const l of roadServices){const stats=world.last.transport?.lines?.find(s=>s.id===l.id);text+=`<div class="ledger">${escHtml(l.mode.toUpperCase())} · current fleet ${l.fleet}<br>${stats?`Last month: ${trafficFmt(stats.passengers)} rides / ${trafficFmt(stats.capacity)} ride budget`:'No completed-month service yet'}${stats&&stats.passengers===0?'<br>No riders last month: consider a smaller fleet or compare housing commutes.':''}<br><button data-traffic-fleet="${escHtml(l.id)}">Adjust fleet in City guide</button></div>`;}
+  if(!roadServices.length&&((r?.before.public||0)>0||(r?.after.public||0)>0))text+='<div class="alert">Earlier public-service demand is still draining. No bus/tram service is currently available; check stops, depot, tracks and utilities.</div>';
+  text+=facilityIssues(['busStop','busDepot','stationTram']);
+  if(trafficUnits(a?.pendingCancelled)>0)text+=`<div class="alert">${trafficFmt(trafficUnits(a.pendingCancelled))} capacity units of demand cancelled by road removal; included in the next month’s ledger.</div>`;
+  text+='<p class="description">This is monthly road pressure. Backlogs add time to the next month’s car, bus/tram and freight route choices; walking/cycling stay independent. Work and goods transfers still complete within monthly cohorts. These are road-cell request queues, not vehicles or cargo held between junctions; lane queues, signals and trip-by-trip waiting remain unfinished.</p>';
+  for(const b of a?.bottlenecks||[])text+=`<div class="ledger"><button data-traffic-tile="${b.tile}">Inspect jam (${b.tile%SIZE}, ${Math.floor(b.tile/SIZE)})</button> · ${b.months} month(s) queued<br>${trafficFmt(trafficUnits(b.queue))} queued units · ${trafficFmt(b.capacity)} general + ${trafficFmt(b.reserved)} public-only capacity<br>Car / public / lorry passes queued: ${trafficFmt(b.queue.cars)} / ${trafficFmt(b.queue.public)} / ${trafficFmt(b.queue.freight)}<br>Added model minutes/cell: car ${trafficFmt(b.carDelay)}, public ${trafficFmt(b.publicDelay)}, lorry ${trafficFmt(b.freightDelay)}</div>`;
+  return text;
+}
+function trafficInspector(i) {
+  const t=world.tiles[i];if(!t.road)return '';
+  const b=analysis.traffic?.roads?.[i],factor=isLevelCrossing(t) ? .75 : 1;
+  const capacity=b?.capacity??(TOOLS[t.road].trafficCapacity||0)*factor,reserved=b?.reserved??(TOOLS[t.road].transitCapacity||0)*factor;
+  return `<br><b>Road traffic · monthly</b><br>Capacity: ${trafficFmt(capacity)} general + ${trafficFmt(reserved)} public-only units<br>Last demand: ${trafficFmt(b?.demand.cars)} cars / ${trafficFmt(b?.demand.public)} bus+tram / ${trafficFmt(b?.demand.freight)} lorry passes<br>Queued: ${trafficFmt(b?.queue.cars)} / ${trafficFmt(b?.queue.public)} / ${trafficFmt(b?.queue.freight)} passes${b?.months?' · '+b.months+' month(s)':''}<br>Added model time/cell: car ${trafficFmt(b?.carDelay)}, public ${trafficFmt(b?.publicDelay)}, lorry ${trafficFmt(b?.freightDelay)} min${b?.jammed?'<br><span class="warning-text">JAM: add an alternative route, improve capacity, or shift demand to protected transit/freight rail.</span>':''}`;
+}
 function zoningPanel() {
   const z=analysis.zones,r=world.last.zones;
   let text='<h3>Private development · R / C / I</h3><p class="description">Paint Residential, Commercial or Industrial zones in Zoning. A zone is permission, not a completed building. Demand is additional building-level capacity after committed construction. Developers fund buildings; the city pays $2/tile for zoning and the prototype’s ongoing building upkeep.</p>';
@@ -555,7 +583,7 @@ function goodsPanel() {
   let text='<h3>Goods origins & road deliveries</h3><p class="description">New output stays at its factory. Customers choose the available source with the lowest modeled road travel time. Imports arrive at a declared border road, cargo port or cargo airport; order them in Strategy. Shops and malls require connected roads to recorded stock; export gateways draw only from factories. Rail uses first/last-mile deliveries. Gold lorries show sampled deliveries from the last month, moving slower than cars; animation is representative, not a live queue.</p>';
   text+=metric('Located / unlocated available goods',`${fmt(located)} / ${fmt(Math.max(0,world.goods-located))}`);
   if (r) text+=metric('Road-transferred goods · last month',fmt(r.delivered))+metric('Imports unloaded · last month',fmt(r.imported))+metric('Unlocated local purchases · last month',fmt(r.unlocatedUsed))+metric('Unfilled shop/mall demand · last month',fmt(r.unmet));
-  text+='<p class="description">Unlocated legacy/salvaged stock can support local purchases, but generates no invented lorry trips and cannot feed gateway exports or rail dispatch. Road deliveries currently complete within the month; congestion and persistent road cargo queues are unfinished.</p>';
+  text+='<p class="description">Unlocated legacy/salvaged stock can support local purchases, but generates no invented lorry trips and cannot feed gateway exports or rail dispatch. Road deliveries currently complete within the month; persistent trip/cargo queues remain unfinished; Traffic shows current road pressure and routing delays.</p>';
   if(stocks.length) text+='<details data-disclosure="goods-stocks"><summary>Available stock by origin ('+stocks.length+')</summary>'+stocks.map(s=>`<div class="ledger"><button data-incident="${s.origin}">${escHtml(goodsLocation(s.origin,s.kind))}</button> · ${fmt(s.amount)} goods</div>`).join('')+'</details>';
   if(r?.movements.length) text+='<details data-disclosure="goods-deliveries"><summary>Last month’s road delivery sample ('+r.movements.length+' of up to 120 shown)</summary>'+r.movements.map(m=>`<div class="ledger">${fmt(m.amount)} goods · ${escHtml(m.purpose)}<br><button data-incident="${m.from}">From ${escHtml(goodsLocation(m.from))}</button> → <button data-incident="${m.to}">To ${escHtml(goodsLocation(m.to))}</button><br>${m.path.length} road cells · ${fmt(m.minutes)} min one-way model time</div>`).join('')+'</details>';
   if(r?.unsupplied?.length) text+='<div class="alert">Unfilled last month: no reachable available stock for these purchases. Restore supply or connect roads.<br>'+r.unsupplied.slice(0,8).map(u=>`<button data-incident="${u.to}">${escHtml(goodsLocation(u.to))}</button> · ${fmt(u.amount)} goods`).join('<br>')+'</div>';
@@ -699,6 +727,7 @@ function renderPanel() {
         return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(l.mode.toUpperCase())} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month · ${l.capacity * 2} current monthly ride budget<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(l.id)} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(l.id)} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div></div>`;
       }).join('');
     }
+    if(analysis.traffic?.jammedCells)text+=`<div class="alert">${analysis.traffic.jammedCells} road cells are jammed. Open Traffic for queues and capacity. <button data-traffic-tile="${analysis.traffic.bottlenecks[0].tile}">Inspect worst jam</button></div>`;
     text += expresswayPanel();
     text += goodsPanel();
     text += freightPanel();
@@ -722,6 +751,8 @@ function renderPanel() {
     }
     drawChart();
     bindLineButtons();
+  } else if(panel==='traffic') {
+    $('panel-content').innerHTML=trafficPanel()+expresswayPanel()+freightPanel();
   } else if (panel === 'services') {
     const u = analysis.utilities.report, c = world.last.civic;
     const poll = analysis.pollution?.report;
@@ -1020,7 +1051,7 @@ function renderPanel() {
     document.querySelectorAll('[data-cancel-import]').forEach(b=>b.onclick=()=>sendCommand('cancel_goods_import',{value:Number(b.dataset.cancelImport)}).then(r=>toast(r.reason)));
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b> and a <b>farm</b> (Food) beside connected local roads. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; congestion queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place <b>power</b>, <b>water</b> and a <b>farm</b> (Food) beside connected local roads. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b> and <b>Cargo ports</b> along navigable water, <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1045,6 +1076,8 @@ function renderPanel() {
     };
   }
   restoreDrafts(focusState);
+  document.querySelectorAll('[data-traffic-fleet]').forEach(b=>b.onclick=()=>{const id=b.dataset.trafficFleet;document.querySelector('[data-panel="guide"]').click();const card=[...document.querySelectorAll('[data-line]')].find(c=>c.dataset.line===id);card?.scrollIntoView({block:'nearest'});card?.querySelector('[data-config="fleet"]')?.focus();});
+  document.querySelectorAll('[data-traffic-tile]').forEach(b=>b.onclick=()=>{setTool('inspect');selected=Number(b.dataset.trafficTile);camera={x:selected%SIZE+.5,y:Math.floor(selected/SIZE)+.5};$('overlay').value='traffic';userOverlay='traffic';autoOverlayActive=false;renderOverlayLegend();focusInspector();});
   document.querySelectorAll('details[data-disclosure]').forEach(d=>{d.open=openDisclosures.has(d.dataset.disclosure);});
   document.querySelectorAll('[data-incident]').forEach(button => {
     button.onclick = () => {
@@ -1200,6 +1233,7 @@ function renderInspector() {
     (rawTile.road ? '<br>Street: ' + escHtml(TOOLS[rawTile.road].name) + '<br>Freight load · last month: ' + fmt(world.last.goodsLogistics?.roadPasses?.[selected]||0) + ' lorry-pass equivalents (6 goods/load, includes return)' : '') +
     (rawTile.road === 'ramp' ? '<br>' + escHtml(analysis.highways?.ramps.find(r => r.tile === selected)?.reason || 'Ramp: connect a local street and an expressway') : rawTile.road === 'highway' ? '<br>Expressway: local streets connect only through ramp tiles; no building frontage.' : '') +
     statusLine + outputLine + isolatedHomeNote +
+    trafficInspector(selected) +
     zoningInspector(anchor) +
     goodsInspector(anchor) +
     (t.building === 'freightTerminal' ? `<br>Freight store: ${fmt(t.cargoGoods || 0)} / 48 goods · 12 goods/month handling` : '') +
@@ -1552,6 +1586,13 @@ function roadLinked(x, y, dx, dy) {
 function roadPathOpen(path) {
   return path.every((i, n) => world.tiles[i].road && (!n || roadLinked(path[n-1] % SIZE, Math.floor(path[n-1] / SIZE), i % SIZE - path[n-1] % SIZE, Math.floor(i / SIZE) - Math.floor(path[n-1] / SIZE))));
 }
+const trafficVisualCache=new WeakMap();
+function trafficSpeed(path,base,kind) {
+  const cached=trafficVisualCache.get(path);if(cached?.revision===runtime.revision&&cached.kind===kind)return cached.speed;
+  let delay=0;for(const i of path)delay+=analysis.traffic?.roads?.[i]?.[kind==='car'?'carDelay':kind==='public'?'publicDelay':'freightDelay']||0;
+  const speed=base/(1+delay/Math.max(1,path.length)/(kind==='freight'?1.6:.8));
+  trafficVisualCache.set(path,{revision:runtime.revision,kind,speed});return speed;
+}
 function draw(now) {
   if (connected && !paused && previousFrame) visualClock += (now - previousFrame) / 1800 * Number($('speed').value);
   previousFrame = now;
@@ -1849,6 +1890,11 @@ function draw(now) {
           }
         }
       }
+      if(overlay==='traffic'&&t.road) {
+        const b=analysis.traffic?.roads?.[idx],queued=trafficUnits(b?.queue);
+        ctx.fillStyle=queued>0?'#e45e4c99':b?.ratio>.7?'#edb95d88':'#58c59255';ctx.fillRect(px+1,py+1,zoom-2,zoom-2);
+        if(b?.jammed){ctx.strokeStyle='#ffb0a0';ctx.lineWidth=2;ctx.strokeRect(px+2,py+2,zoom-4,zoom-4);}
+      }
       if (overlay === 'elevation' && t.terrain !== 'water') {
         const elev = tileElevation(t);
         let steep = false;
@@ -1951,7 +1997,7 @@ function draw(now) {
       const col = lineColors[line.mode] || '#e8b56a';
       const len = line.mode === 'rail' ? 1.6 : line.mode === 'ferry' ? 1.35 : line.mode === 'brt' ? 1.15 : line.mode === 'bus' ? 0.9 : 1.1;
       for (let v = 0; v < line.fleet; v++) {
-        vehicle(line.path, visualClock * 8 + v * (line.path.length - 1) * 2 / line.fleet, col, len);
+        vehicle(line.path, visualClock * (['bus','brt','tram'].includes(line.mode)?trafficSpeed(line.path,8,'public'):8) + v * (line.path.length - 1) * 2 / line.fleet, col, len);
       }
     }
   }
@@ -1963,7 +2009,7 @@ function draw(now) {
     vehicle(cargo.path, phase, held ? '#e67360' : '#f4be66', 1.7);
   }
   for (const [i,m] of (world.last.goodsLogistics?.movements||[]).entries()) {
-    if(roadPathOpen(m.path)) vehicle(m.path,visualClock*2.5+i,'#f4be66',1.2);
+    if(roadPathOpen(m.path)) vehicle(m.path,visualClock*trafficSpeed(m.path,2.5,'freight')+i,'#f4be66',1.2);
   }
   for (const d of world.last.civic?.dispatches || []) {
     if (world.tiles[d.from].building === d.type && roadPathOpen(d.path)) {
@@ -1972,7 +2018,7 @@ function draw(now) {
   }
   for (const [index, trip] of (world.last.transport?.journeys || []).entries()) {
     if (trip.mode !== 'transit' && world.tiles[trip.home].building === 'home' && world.tiles[trip.home].pop > 0 && (trip.mode === 'car' || trip.path.every(i => isLocalFront(world.tiles[i].road))) && roadPathOpen(trip.path)) {
-      vehicle(trip.path, visualClock * (trip.mode === 'car' ? 5 : trip.mode === 'bike' ? 3 : 1.5) + index, trip.mode === 'bike' ? '#d8ea9a' : trip.mode === 'car' ? '#f6ead7' : '#e4bfc0', trip.mode === 'walk' ? 0.35 : 0.6);
+      vehicle(trip.path, visualClock * (trip.mode === 'car' ? trafficSpeed(trip.path,5,'car') : trip.mode === 'bike' ? 3 : 1.5) + index, trip.mode === 'bike' ? '#d8ea9a' : trip.mode === 'car' ? '#f6ead7' : '#e4bfc0', trip.mode === 'walk' ? 0.35 : 0.6);
     }
   }
 
@@ -2043,6 +2089,8 @@ function renderOverlayLegend() {
     legend.innerHTML = '<span>Viewing Sewer network · thin local (12) / thick main (60)</span>';
   } else if (mode === 'services') {
     legend.innerHTML = '<span><i style="background:#58d68d"></i>Operational</span><span><i style="background:#ff7b6b"></i>Missing road or utility</span>';
+  } else if(mode==='traffic') {
+    legend.innerHTML='<span>Monthly road pressure · <i style="background:#58c592"></i>under capacity <i style="background:#edb95d"></i>high demand <i style="background:#e45e4c"></i>backlog · bright border: jam</span>';
   } else if (mode === 'roads') {
     legend.innerHTML = '<span><i style="background:#8fef9e"></i>Connected to map edge</span><span><i style="background:#f6ae6a"></i>Isolated road network</span>';
   } else if (mode.endsWith('Coverage')) {

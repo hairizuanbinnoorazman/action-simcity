@@ -31,6 +31,9 @@ func roadCrossingWait(t Tile) float64 {
 func railLegMinutes(w *World, path []int, mode string) float64 {
 	result := float64(maxInt(0, len(path)-1))*modes[mode].minutes + 1
 	for _, i := range path {
+		if mode == "tram" {
+			result += trafficDelay(w, i, "public")
+		}
 		if LevelCrossing(w.Tiles[i]) {
 			result += .75
 		}
@@ -47,7 +50,7 @@ func busLegMinutes(w *World, path []int) float64 {
 		}
 	}
 	for _, i := range path {
-		result += roadCrossingWait(w.Tiles[i])
+		result += roadCrossingWait(w.Tiles[i]) + trafficDelay(w, i, "public")
 	}
 	return result
 }

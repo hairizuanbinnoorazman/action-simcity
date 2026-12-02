@@ -240,7 +240,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 		r.targets[i] = true
 	}
 	for _, i := range starts {
-		r.dist[i] = lorryStep(r.w.Tiles[i])
+		r.dist[i] = lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
 		r.prev[i] = i
 		r.heap.push(heapEntry{r.dist[i], i})
 	}
@@ -261,7 +261,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}
-			next := cur.cost + lorryStep(r.w.Tiles[nb])
+			next := cur.cost + lorryStep(r.w.Tiles[nb]) + trafficDelay(r.w, nb, "freight")
 			if next < r.dist[nb] {
 				r.dist[nb] = next
 				r.prev[nb] = cur.node
@@ -407,7 +407,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	}
 	r.heap = r.heap[:0]
 	for _, end := range ends {
-		r.dist[end] = lorryStep(r.w.Tiles[end])
+		r.dist[end] = lorryStep(r.w.Tiles[end]) + trafficDelay(r.w, end, "freight")
 		r.prev[end] = end
 		r.heap.push(heapEntry{r.dist[end], end})
 	}
@@ -427,7 +427,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}
-			next := cur.cost + lorryStep(r.w.Tiles[nb])
+			next := cur.cost + lorryStep(r.w.Tiles[nb]) + trafficDelay(r.w, nb, "freight")
 			if next < r.dist[nb] {
 				r.dist[nb] = next
 				r.prev[nb] = cur.node

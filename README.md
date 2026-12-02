@@ -37,7 +37,7 @@ A Python static server is no longer sufficient: the browser requires the Go API.
 
 ## What runs where
 
-Go owns construction validation/costs, world state, utility flows/storage, commuting and transit operations, growth/jobs/budgets, schools/police/fire, education/research, incidents, resource deliveries, the clock and saves. A single owner goroutine serializes ticks and commands; HTTP readers receive immutable snapshots. The browser sends commands and renders server-provided data and visual interpolation. It does not run an authoritative copy of the simulation.
+Go owns construction validation/costs, world state, utility flows/storage, commuting and transit operations, growth/jobs/budgets, class-weighted road congestion, schools/police/fire, education/research, incidents, resource deliveries, the clock and saves. A single owner goroutine serializes ticks and commands; HTTP readers receive immutable snapshots. The browser sends commands and renders server-provided data and visual interpolation. It does not run an authoritative copy of the simulation.
 
 Multiple browser views share one city and clock. Closing tabs does not stop a running server city. Restart restores the saved city **paused**; server downtime is not fast-forwarded. This is a local single-owner/shared-city development backend, not a finished authenticated multiplayer platform.
 
@@ -52,9 +52,9 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | Implemented | Current limits |
 | --- | --- |
 | 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
-| Local roads, bike avenues, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; no lane-level traffic physics, grade separation, congestion or collisions |
+| Local roads, bike avenues, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; monthly road-pressure queues and routing delays; lane-level physics, grade separation and collisions remain unfinished |
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
-| Located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no persistent road cargo queues or congestion yet |
+| Located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no physical road-cargo queues; monthly road pressure feeds back into routing |
 | Separate cable/water/sewer flows, finite conduit throughput, priorities, solar, batteries and water tanks | Abstract units; no calibrated pressure/voltage, fuel deliveries or full weather |
 | Painted R/C/I zoning, demand-led delayed private construction, density limits/upgrades, utility forecasts and abandonment/recovery; housing, reachable employment and production | Aggregate developer demand, reference private construction values and city-paid building upkeep; no private finance/material construction chain or wage/rent model |
 | Schools, enrollment/education, police coverage, fire engines/incidents, budgets/staffed capacity | One school tier, deterministic incident timing and proportional staffing; no full demographic/legal/disaster simulation |
@@ -65,7 +65,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | Food/goods transfers with civilian reserves and delayed delivery | External recipients are counters; full regional diplomacy and optional strategic warfare remain planned |
 | Native Go authority, validated API, shared state, durable saves/checkpoints and legacy import | Local Linux server, one shared city; no accounts, public hosting, per-player permissions or world partitioning |
 
-All explicitly requested city-building, transport, pollution, labor/unrest, tourism/venues, landscaping, maritime, aviation, and reusable space-launch systems now have playable Go-authoritative implementations and verification coverage. Longer-term expansion items (lane-level traffic, rail signal blocks, intercity cruise terminals, full multi-city diplomacy/warfare, production-scale map streaming, and authenticated multiplayer) remain documented in [the feature folder](features/README.md).
+Playable checkpoints cover city building, R/C/I development, transport, pollution, labor/unrest, tourism, landscaping, freight, maritime/aviation and reusable launch research. The full requested game remains incomplete: physical vehicle/cargo queues, immigration processing, streamed large maps, regional diplomacy/warfare, broader research/markets and the remaining acceptance gates are documented in [the feature folder](features/README.md).
 
 ## Mechanics currently modeled
 
@@ -91,10 +91,13 @@ New factory output is located at its actual producer; ordinary shop/mall deliver
 
 Imports in **Strategy** are paid on order and arrive at the selected outside road (2 months, $6/good, 48/month unloading), cargo port (3 months, $5/good, 24/month) or cargo airport (1 month, $8/good, 12/month). Unavailable gateways hold imports; cancel undelivered quantities for a refund. Cargo exports use factory-origin stock, so importing goods does not automatically re-export them for guaranteed arbitrage. New cities start with 80 goods explicitly staged at the west border road. Unlocated legacy/salvaged stock remains usable for local purchases, is labeled separately and generates no fabricated truck trips.
 
-Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; persistent road queues/congestion, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
+Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; physical trip/cargo queues, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
 
 
 **Zoning** is the main residential/commercial/industrial workflow. Place power/water and a farm (**Food**), paint all three zone types beside local roads, then advance months. Private approval checks demand, jobs/goods, environmental suitability and projected utilities without interrupting existing customers. Construction takes two supported months after approval. Set a density limit and brush size; City guide and tile inspection explain demand, construction, last approval checks, upgrades and abandonment. Density 2/3 require population, maturity and services; high zoning does not instantly create towers. Removing zoning retains occupied buildings; demolition leaves zoning for later redevelopment. **Direct build (legacy)** preserves manual home/shop/factory tools and old cities. See [world and zoning](features/02-world-and-building.md) for precise gates and prototype limits.
+
+
+**Traffic** shows measured road demand, capacity, persistent monthly road-cell backlogs and jam locations. Car commutes count every allocation; bus/tram demand follows operated fleets even when empty; lorry demand follows sourced goods transfers. Cars/buses/lorries consume 1/2/3 units. Local roads provide 60 general units/month, bike avenues 120, expressways 300, ramps 90 and BRT lanes 40 general + 120 public-only; shared rail crossings reduce capacity by 25%. Inspect jams safely, compare road capacities, monitor ridership/fleets, and upgrade or divert traffic. Saved queues and road-removal cancellations reconcile in the displayed before + new = served + carried + cancelled ledger. Delays affect later car, bus/tram and freight routes; walking/cycling have no congestion penalty. This is a monthly pressure model: work and goods still complete in cohorts, and individual vehicle/cargo waiting, signals and lane following are unfinished.
 
 ## Verification
 
@@ -118,6 +121,7 @@ go run . -listen 127.0.0.1:18080 -data /tmp/civic-frontier-qa
 npm ci
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:zoning-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:traffic-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:commute-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
@@ -138,6 +142,7 @@ See [verification evidence](reports/verification.md) and the [fresh Go-backend p
 
 ## Source
 
+- `traffic.go`: road capacities, class-weighted demand, conserved backlogs/cancellations and congestion diagnostics.
 - `zoning.go`: painted R/C/I, committed private construction, demand/density, projected utility protection and abandonment/recovery.
 - `model.go`, `simulation.go`, `utilities.go`, `transport.go`, `civics.go`, `migration.go`: core native simulation.
 - `goods.go`, `goods_imports.go`, `freight.go`: located inventory, connected road delivery, paid gateway imports and conserved railway freight.

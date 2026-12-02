@@ -6,7 +6,9 @@
       "upkeep": 0.15,
       "kind": "road",
       "color": "#a7acb5",
-      "hint": "Drag to connect. Buildings need local road frontage. Includes basic conduits (24 power / 12 water / 12 sewer); upgrade busy corridors in Utilities."
+      "hint": "Drag to connect. Buildings need local road frontage. Includes basic conduits (24 power / 12 water / 12 sewer); upgrade busy corridors in Utilities.",
+      "trafficCapacity": 60,
+      "transitCapacity": 0
     },
     "avenue": {
       "name": "Bike avenue",
@@ -14,7 +16,9 @@
       "upkeep": 0.25,
       "kind": "road",
       "color": "#7cc9ac",
-      "hint": "Road access plus protected cycling. Faster, safer cycling routes to jobs."
+      "hint": "Road access plus protected cycling. Faster, safer cycling routes to jobs.",
+      "trafficCapacity": 120,
+      "transitCapacity": 0
     },
     "busLane": {
       "name": "Bus / BRT lane",
@@ -22,7 +26,9 @@
       "upkeep": 0.35,
       "kind": "road",
       "color": "#f0a96b",
-      "hint": "Dedicated bus priority street with utility conduits. Faster, higher-reliability BRT corridors."
+      "hint": "Dedicated bus priority street with utility conduits. Faster, higher-reliability BRT corridors.",
+      "trafficCapacity": 40,
+      "transitCapacity": 120
     },
     "ramp": {
       "name": "Expressway ramp",
@@ -30,7 +36,9 @@
       "upkeep": 0.6,
       "kind": "road",
       "color": "#e8b974",
-      "hint": "Connect a local street to an expressway through ramp tiles. Vehicles only; no frontage or new conduits. Existing utility layers remain when upgrading a street. Ordinary street/highway adjacency has no access."
+      "hint": "Connect a local street to an expressway through ramp tiles. Vehicles only; no frontage or new conduits. Existing utility layers remain when upgrading a street. Ordinary street/highway adjacency has no access.",
+      "trafficCapacity": 90,
+      "transitCapacity": 0
     },
     "highway": {
       "name": "Expressway",
@@ -38,7 +46,9 @@
       "upkeep": 0.5,
       "kind": "road",
       "color": "#c2c6d0",
-      "hint": "Access-controlled corridor. Use Expressway ramps to enter from streets; touching a street is not an entrance. No building frontage or pedestrians/cycles."
+      "hint": "Access-controlled corridor. Use Expressway ramps to enter from streets; touching a street is not an entrance. No building frontage or pedestrians/cycles.",
+      "trafficCapacity": 300,
+      "transitCapacity": 0
     },
     "rail": {
       "name": "Railway",
