@@ -64,6 +64,7 @@ func Step(w *World) *Analysis {
 	w.Food += foodProduction
 	w.Goods += goodsProduction
 	_, growthAccess := PlanTransport(w, a, true)
+	wanted := map[int]int{}
 	projected := a.Population
 	for i := range w.Tiles {
 		if w.Tiles[i].Building == "home" && !a.Status[i].Road {
@@ -94,9 +95,7 @@ func Step(w *World) *Analysis {
 			inStrikeTile := w.UnrestStage == "strike" && w.Last.Labor != nil && w.Last.Labor.ActiveEvent != nil && w.Last.Labor.ActiveEvent.Location == i
 			if st.Active && !severePoll && !inRiot && !inStrikeTile && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
 				growth := minInt(4, minInt(capacity-t.Pop, minInt(support-t.Pop, maxInt(0, int(math.Floor(w.Food/.12))-projected))))
-				t.Pop += growth
-				RecordArrival(movement, i, growth)
-				projected += growth
+				wanted[i] = growth
 			} else if !st.Active || severePoll || inRiot || w.Food < 1 || w.Tax > 18 || t.Pop > support {
 				leaving := minInt(2, t.Pop)
 				t.Pop -= leaving
@@ -113,6 +112,7 @@ func Step(w *World) *Analysis {
 			}
 		}
 	}
+	immigration := AllocateImmigration(w, a, wanted, movement)
 	population := Population(w)
 	foodNeed := float64(population) * .12
 	served := math.Min(w.Food, foodNeed)
@@ -146,6 +146,7 @@ func Step(w *World) *Analysis {
 		freight.RoadSales = roadSold
 	}
 	transport, _ := PlanTransport(w, a, false)
+	transport.ImmigrationPasses = immigration.RoadPasses
 	firePopulation := map[int]int{}
 	for i := range w.Tiles {
 		if w.Tiles[i].Fire > 0 {
@@ -162,7 +163,7 @@ func Step(w *World) *Analysis {
 	pollution := StepPollution(w, a, transport)
 	labor, laborAndProgramCost := StepLaborAndUnrest(w, a, transport, civic, pollution, foodShortage)
 	tourism, tourismNet, mallRedirected := StepTourism(w, a, transport, civic, pollution, sold*8, goods)
-	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport, goods)
+	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport, goods, immigration)
 
 	population = Population(w)
 	upkeep += transport.OperatingCost + civic.CrimeLoss + laborAndProgramCost
@@ -219,6 +220,7 @@ func Step(w *World) *Analysis {
 	goods.shopSales = nil
 	traffic := StepTraffic(w, transport, goods)
 	w.Last = Last{
+		Immigration:      immigration,
 		Traffic:          traffic,
 		Goods:            goods,
 		Freight:          freight,

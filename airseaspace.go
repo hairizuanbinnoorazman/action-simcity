@@ -8,17 +8,21 @@ import (
 // ==================== MARITIME & AVIATION ====================
 
 type MaritimeReport struct {
-	PassengerPorts   int     `json:"passengerPorts"`
-	CargoImported    float64 `json:"cargoImported"`
-	FerryLines       int     `json:"ferryLines"`
-	CargoPorts       int     `json:"cargoPorts"`
-	Marinas          int     `json:"marinas"`
-	CargoExported    float64 `json:"cargoExported"`
-	CargoRevenue     float64 `json:"cargoRevenue"`
-	BottleneckedPort int     `json:"bottleneckedPorts"`
+	PassengerShips    int     `json:"passengerShips"`
+	ImmigrantArrivals int     `json:"immigrantArrivals"`
+	PassengerPorts    int     `json:"passengerPorts"`
+	CargoImported     float64 `json:"cargoImported"`
+	FerryLines        int     `json:"ferryLines"`
+	CargoPorts        int     `json:"cargoPorts"`
+	Marinas           int     `json:"marinas"`
+	CargoExported     float64 `json:"cargoExported"`
+	CargoRevenue      float64 `json:"cargoRevenue"`
+	BottleneckedPort  int     `json:"bottleneckedPorts"`
 }
 
 type AviationReport struct {
+	ImmigrationFlights  int     `json:"immigrationFlights"`
+	ImmigrantArrivals   int     `json:"immigrantArrivals"`
 	AirCargoImported    float64 `json:"airCargoImported"`
 	CargoArrivalFlights int     `json:"cargoArrivalFlights"`
 	PassengerAirports   int     `json:"passengerAirports"`
@@ -65,10 +69,26 @@ func hasExternalWaterAccess(w *World, labels []int, external []bool, anchor int)
 	return false
 }
 
-func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport) (*MaritimeReport, *AviationReport, float64) {
+func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport, immigration ...*ImmigrationReport) (*MaritimeReport, *AviationReport, float64) {
 	mar := &MaritimeReport{}
 	avi := &AviationReport{}
 	totalRev := 0.0
+	inbound := map[int]int{}
+	if len(immigration) > 0 && immigration[0] != nil {
+		for _, g := range immigration[0].Gateways {
+			if g.Boarded == 0 {
+				continue
+			}
+			inbound[g.Anchor] = g.Boarded
+			if g.Kind == "airport" || g.Kind == "privateJet" {
+				avi.ImmigrationFlights++
+				avi.ImmigrantArrivals += g.Boarded
+			} else if g.Kind == "passengerPort" || g.Kind == "ferryTerminal" {
+				mar.PassengerShips++
+				mar.ImmigrantArrivals += g.Boarded
+			}
+		}
+	}
 
 	for _, l := range a.Lines {
 		if l.Mode == "ferry" && l.Fleet > 0 {
@@ -150,6 +170,11 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			}
 			avi.PassengerAirports++
 			avi.RunwaySlots += 8
+			immigrationFlight := 0
+			if inbound[i] > 0 {
+				immigrationFlight = 1
+				avi.FlightsHandled++
+			}
 			// Disconnected airport (no residents/transit/external connection on its road component) loses appeal!
 			localPop := compPop[st.Component]
 			localTransit := componentTransitLines(a, st.Component)
@@ -164,6 +189,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			} else if !localExt && localPop < 20 && localTransit == 0 {
 				demand = minInt(demand, 1)
 			}
+			demand = minInt(demand, 8-immigrationFlight)
 			avi.FlightsHandled += demand
 			rev := float64(demand) * 26.0
 			avi.AviationRevenue += rev
@@ -196,12 +222,17 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			}
 			avi.PrivateJetPads++
 			avi.RunwaySlots += 3
+			immigrationFlight := 0
+			if inbound[i] > 0 {
+				immigrationFlight = 1
+				avi.FlightsHandled++
+			}
 			localPop := compPop[st.Component]
 			localTransit := componentTransitLines(a, st.Component)
 			connected := localPop >= 40 || localTransit > 0 || (st.Component >= 0 && a.Groups[st.Component].External && a.Population >= 60)
 			hasDemand := connected && (a.Population >= 60 || (a.Tourism != nil && (a.Tourism.Landmarks > 0 || a.Tourism.Expos > 0 || a.Tourism.Concerts > 0)))
 			if hasDemand {
-				moves := minInt(3, maxInt(1, int(math.Round(3*staffShare))))
+				moves := minInt(3-immigrationFlight, maxInt(1, int(math.Round(3*staffShare))))
 				avi.FlightsHandled += moves
 				rev := float64(moves) * 34.0
 				avi.AviationRevenue += rev

@@ -592,7 +592,7 @@
         2
       ],
       "sector": "transport",
-      "hint": "2\u00d72 international passenger terminal (24 jobs). Needs level dry land, a local road, utilities and navigable water connected to the map edge. Immigration schedules and processing are under development."
+      "hint": "2\u00d72 international passenger terminal (24 jobs). Needs level dry land, a local road, utilities and externally connected water. Ships arrive in even-numbered months (32 seats); processes 16 immigrants/month, subject to housing and inland road capacity."
     }
   },
   "groups": {

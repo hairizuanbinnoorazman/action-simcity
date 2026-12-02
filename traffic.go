@@ -167,6 +167,11 @@ func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *Traf
 		r.Cells[i] = cell
 	}
 	if transport != nil {
+		for i, n := range transport.ImmigrationPasses {
+			cell := r.Cells[i]
+			cell.Arrived.Cars += n
+			r.Cells[i] = cell
+		}
 		for i, n := range transport.CarPasses {
 			cell := r.Cells[i]
 			cell.Arrived.Cars += n
@@ -200,10 +205,19 @@ func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *Traf
 			// proportionally with cars and freight for the general carriageway.
 			reserved := math.Min(available.Public, cell.Reserved/2)
 			cell.Served.Public = reserved
+			// Admitted arrivals have already reserved a complete route. Their
+			// one-way car passes are served first within the shared carriageway;
+			// the allocator protects existing backlog before granting a reservation.
+			immigration := 0.0
+			if transport != nil {
+				immigration = math.Min(cell.Capacity, math.Min(available.Cars, transport.ImmigrationPasses[i]))
+			}
+			cell.Served.Cars = immigration
+			remaining := cell.Capacity - immigration
 			shared := available.sub(cell.Served)
 			fraction := 1.0
-			if shared.units() > cell.Capacity {
-				fraction = cell.Capacity / shared.units()
+			if shared.units() > remaining {
+				fraction = remaining / shared.units()
 			}
 			cell.Served = cell.Served.add(shared.scale(fraction))
 			cell.After = available.sub(cell.Served)

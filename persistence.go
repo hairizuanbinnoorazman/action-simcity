@@ -217,6 +217,9 @@ func ValidateWorld(w *World) error {
 			BundleRoad(t)
 		}
 	}
+	if err := validateImmigration(w); err != nil {
+		return err
+	}
 	if err := validateTraffic(w); err != nil {
 		return err
 	}
@@ -540,12 +543,15 @@ func validateReports(w *World) error {
 		}
 	}
 	if r := l.Maritime; r != nil {
-		if !nonnegative(float64(r.PassengerPorts), float64(r.FerryLines), float64(r.CargoPorts), float64(r.Marinas), r.CargoExported, r.CargoRevenue, float64(r.BottleneckedPort)) {
+		if !nonnegative(float64(r.PassengerShips), float64(r.ImmigrantArrivals), float64(r.PassengerPorts), float64(r.FerryLines), float64(r.CargoPorts), float64(r.Marinas), r.CargoExported, r.CargoRevenue, float64(r.BottleneckedPort)) {
 			return bad
 		}
 	}
 	if r := l.Aviation; r != nil {
-		if !nonnegative(float64(r.PassengerAirports), float64(r.CargoAirfields), float64(r.PrivateJetPads), float64(r.RunwaySlots), float64(r.FlightsHandled), r.AirCargoExported, r.AviationRevenue) {
+		if r.FlightsHandled > r.RunwaySlots || r.ImmigrationFlights > r.FlightsHandled {
+			return bad
+		}
+		if !nonnegative(float64(r.ImmigrationFlights), float64(r.ImmigrantArrivals), float64(r.PassengerAirports), float64(r.CargoAirfields), float64(r.PrivateJetPads), float64(r.RunwaySlots), float64(r.FlightsHandled), r.AirCargoExported, r.AviationRevenue) {
 			return bad
 		}
 	}

@@ -352,6 +352,7 @@ type Journey struct {
 	Minutes float64  `json:"minutes"`
 }
 type TransportReport struct {
+	ImmigrationPasses  map[int]float64  `json:"immigrationPasses,omitempty"`
 	CarPasses          map[int]float64  `json:"carPasses,omitempty"`
 	PublicPasses       map[int]float64  `json:"publicPasses,omitempty"`
 	JobPositions       *int             `json:"jobPositions,omitempty"`

@@ -1,14 +1,17 @@
 package main
 
-// PassengerGateway describes physical access, not completed immigration service.
-// Eligible facilities still need arrival schedules, processing and inland allocation.
+// PassengerGateway describes live access and the next monthly passenger service.
 type PassengerGateway struct {
-	Anchor    int    `json:"anchor"`
-	Kind      string `json:"kind"`
-	Cells     []int  `json:"cells"`
-	Component int    `json:"component"`
-	Eligible  bool   `json:"eligible"`
-	Reason    string `json:"reason"`
+	Anchor             int    `json:"anchor"`
+	Kind               string `json:"kind"`
+	Cells              []int  `json:"cells"`
+	Component          int    `json:"component"`
+	Eligible           bool   `json:"eligible"`
+	Reason             string `json:"reason"`
+	ArrivalCapacity    int    `json:"arrivalCapacity"`
+	ProcessingCapacity int    `json:"processingCapacity"`
+	NextArrivalMonth   int    `json:"nextArrivalMonth"`
+	ReachableHomes     int    `json:"reachableHomes"`
 }
 
 func boundaryTile(i int) bool {
@@ -34,7 +37,7 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 					}
 				}
 			}
-			result = append(result, PassengerGateway{Anchor: i, Kind: "roadCheckpoint", Cells: cells, Component: a.RoadLabels[i], Eligible: true})
+			result = append(result, schedulePassengerGateway(w, PassengerGateway{Anchor: i, Kind: "roadCheckpoint", Cells: cells, Component: a.RoadLabels[i], Eligible: true}))
 		}
 		if t.Building != "airport" && t.Building != "privateJet" && t.Building != "ferryTerminal" && t.Building != "passengerPort" {
 			continue
@@ -64,7 +67,72 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 				g.Reason = "International arrivals need navigable water connected to the map edge"
 			}
 		}
-		result = append(result, g)
+		result = append(result, schedulePassengerGateway(w, g))
 	}
+	annotateGatewayHomes(w, a, result)
 	return result
+}
+
+func schedulePassengerGateway(w *World, g PassengerGateway) PassengerGateway {
+	if g.Eligible {
+		g.ArrivalCapacity, g.ProcessingCapacity = passengerSchedule(g.Kind, w.Month+1)
+		g.NextArrivalMonth = w.Month + 1
+		if g.ArrivalCapacity == 0 {
+			g.NextArrivalMonth++
+		}
+	}
+	return g
+}
+
+// Count road-reachable housing parcels independently of whether this month's
+// jobs, services or demand permit admission. Multiple frontage districts count
+// each home once; a physically present border can therefore report zero homes.
+func annotateGatewayHomes(w *World, a *Analysis, gateways []PassengerGateway) {
+	homes := map[int][]int{}
+	for i, t := range w.Tiles {
+		if t.Building != "home" {
+			continue
+		}
+		seen := []int{}
+		for _, n := range BuildingAdjacent(w, i) {
+			if !Front(w.Tiles[n].Road) {
+				continue
+			}
+			component := a.RoadLabels[n]
+			duplicate := false
+			for _, old := range seen {
+				if old == component {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				homes[component] = append(homes[component], i)
+				seen = append(seen, component)
+			}
+		}
+	}
+	for k, g := range gateways {
+		components := map[int]bool{}
+		if g.Kind == "roadCheckpoint" {
+			components[g.Component] = true
+		} else {
+			for _, n := range goodsEntrances(w, g.Anchor) {
+				components[a.RoadLabels[n]] = true
+			}
+		}
+		if len(components) == 1 {
+			for c := range components {
+				gateways[k].ReachableHomes = len(homes[c])
+			}
+			continue
+		}
+		unique := map[int]bool{}
+		for c := range components {
+			for _, i := range homes[c] {
+				unique[i] = true
+			}
+		}
+		gateways[k].ReachableHomes = len(unique)
+	}
 }

@@ -168,6 +168,7 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // Reuse Dijkstra scratch across deliveries. Every building frontage is seeded,
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
+	car           bool
 	w             *World
 	dist          []float64
 	prev          []int
@@ -207,6 +208,21 @@ func lorryStep(t Tile) float64 {
 	}
 	return speed + roadCrossingWait(t)
 }
+func (r *goodsRouter) stepCost(i int) float64 {
+	if !r.car {
+		return lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
+	}
+	cost := .8
+	switch r.w.Tiles[i].Road {
+	case "highway":
+		cost = .3
+	case "ramp":
+		cost = .65
+	case "busLane":
+		cost = 1.2
+	}
+	return cost + roadCrossingWait(r.w.Tiles[i]) + trafficDelay(r.w, i, "car")
+}
 func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	starts, ends := r.frontage(from), r.frontage(to)
 	if len(starts) == 0 || len(ends) == 0 {
@@ -240,7 +256,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 		r.targets[i] = true
 	}
 	for _, i := range starts {
-		r.dist[i] = lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
+		r.dist[i] = r.stepCost(i)
 		r.prev[i] = i
 		r.heap.push(heapEntry{r.dist[i], i})
 	}
@@ -261,7 +277,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}
-			next := cur.cost + lorryStep(r.w.Tiles[nb]) + trafficDelay(r.w, nb, "freight")
+			next := cur.cost + r.stepCost(nb)
 			if next < r.dist[nb] {
 				r.dist[nb] = next
 				r.prev[nb] = cur.node
@@ -427,7 +443,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}
-			next := cur.cost + lorryStep(r.w.Tiles[nb]) + trafficDelay(r.w, nb, "freight")
+			next := cur.cost + r.stepCost(nb)
 			if next < r.dist[nb] {
 				r.dist[nb] = next
 				r.prev[nb] = cur.node

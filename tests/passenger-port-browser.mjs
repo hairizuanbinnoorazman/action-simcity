@@ -28,7 +28,7 @@ try{
  for(const[tool,x]of [['power',18],['water',19]]){await choose('Services',tool);await place(x,63);}
  await page.locator('#step').click();await settled(page);w=await snap();assert.equal(w.last.maritime.passengerPorts,1);
  await page.locator('[data-panel=guide]').click();assert.match(await page.locator('#panel-content').innerText(),/Local transit lines running/);assert.match(await page.locator('.metric').filter({hasText:'Passenger seaports ready · live'}).innerText(),/1/);
- await page.locator('[data-panel=venues]').click();assert.match(await page.locator('#panel-content').innerText(),/Active passenger seaports/);assert.match(await page.locator('#panel-content').innerText(),/immigration queues.*under development/);
+ await page.locator('[data-panel=venues]').click();assert.match(await page.locator('#panel-content').innerText(),/Active passenger seaports/);assert.match(await page.locator('#panel-content').innerText(),/Immigration ships operate in even-numbered months/);
  const state=await(await page.request.get(BASE_URL+'/api/state')).json();
  assert.ok(state.analysis.passengerGateways.some(g=>g.anchor===at&&g.kind==='passengerPort'&&g.eligible));
  await page.locator('#tile-x').fill(String(portX+1));await page.locator('#tile-y').fill('63');await page.locator('#go').click();assert.match(await page.locator('#inspector').innerText(),/International passenger gateway.*physical access ready/);
@@ -37,5 +37,5 @@ try{
  await page.locator('#load').click();await settled(page);assert.equal((await snap()).tiles[at].building,'passengerPort');
  await page.reload();await page.locator('[data-tool=road]').waitFor();assert.equal((await snap()).last.maritime.passengerPorts,1);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({result:'pass',portX,checks:['UI tool','inland rejection without charge','waterfront 2x2 placement','zero sewage demand is labeled accurately','active monthly report','explicit unfinished immigration disclosure','backend gateway eligibility','satellite-cell demolition','checkpoint recovery and reload'],pageErrors:errors},null,2));
+ console.log(JSON.stringify({result:'pass',portX,checks:['UI tool','inland rejection without charge','waterfront 2x2 placement','zero sewage demand is labeled accurately','active monthly report','scheduled immigration service explanation','backend gateway eligibility','satellite-cell demolition','checkpoint recovery and reload'],pageErrors:errors},null,2));
 }finally{await browser.close();}

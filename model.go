@@ -83,30 +83,32 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
-	Traffic          *TrafficReport   `json:"traffic,omitempty"`
-	Zones            *ZoneReport      `json:"zones,omitempty"`
-	Goods            *GoodsReport     `json:"goodsLogistics,omitempty"`
-	Freight          *FreightReport   `json:"freight,omitempty"`
-	Migration        *MigrationReport `json:"populationChange,omitempty"`
-	Income           float64          `json:"income"`
-	Expense          float64          `json:"expense"`
-	FoodDelta        float64          `json:"foodDelta"`
-	GoodsDelta       float64          `json:"goodsDelta"`
-	FoodProduction   float64          `json:"foodProduction,omitempty"`
-	FoodConsumption  float64          `json:"foodConsumption,omitempty"`
-	GoodsProduction  float64          `json:"goodsProduction,omitempty"`
-	GoodsConsumption float64          `json:"goodsConsumption,omitempty"`
-	Transport        *TransportReport `json:"transport,omitempty"`
-	Civic            *CivicReport     `json:"civic,omitempty"`
-	Utilities        *UtilityReport   `json:"utilities,omitempty"`
-	Pollution        *PollutionReport `json:"pollution,omitempty"`
-	Labor            *LaborReport     `json:"labor,omitempty"`
-	Tourism          *TourismReport   `json:"tourism,omitempty"`
-	Maritime         *MaritimeReport  `json:"maritime,omitempty"`
-	Aviation         *AviationReport  `json:"aviation,omitempty"`
-	Space            *SpaceReport     `json:"space,omitempty"`
+	Immigration      *ImmigrationReport `json:"immigration,omitempty"`
+	Traffic          *TrafficReport     `json:"traffic,omitempty"`
+	Zones            *ZoneReport        `json:"zones,omitempty"`
+	Goods            *GoodsReport       `json:"goodsLogistics,omitempty"`
+	Freight          *FreightReport     `json:"freight,omitempty"`
+	Migration        *MigrationReport   `json:"populationChange,omitempty"`
+	Income           float64            `json:"income"`
+	Expense          float64            `json:"expense"`
+	FoodDelta        float64            `json:"foodDelta"`
+	GoodsDelta       float64            `json:"goodsDelta"`
+	FoodProduction   float64            `json:"foodProduction,omitempty"`
+	FoodConsumption  float64            `json:"foodConsumption,omitempty"`
+	GoodsProduction  float64            `json:"goodsProduction,omitempty"`
+	GoodsConsumption float64            `json:"goodsConsumption,omitempty"`
+	Transport        *TransportReport   `json:"transport,omitempty"`
+	Civic            *CivicReport       `json:"civic,omitempty"`
+	Utilities        *UtilityReport     `json:"utilities,omitempty"`
+	Pollution        *PollutionReport   `json:"pollution,omitempty"`
+	Labor            *LaborReport       `json:"labor,omitempty"`
+	Tourism          *TourismReport     `json:"tourism,omitempty"`
+	Maritime         *MaritimeReport    `json:"maritime,omitempty"`
+	Aviation         *AviationReport    `json:"aviation,omitempty"`
+	Space            *SpaceReport       `json:"space,omitempty"`
 }
 type World struct {
+	Immigration          *ImmigrationState     `json:"immigration,omitempty"`
 	Traffic              *TrafficState         `json:"traffic,omitempty"`
 	ZoneCursor           int                   `json:"zoneCursor,omitempty"`
 	GoodsImports         []GoodsImport         `json:"goodsImports,omitempty"`
@@ -277,6 +279,11 @@ func NewWorld() *World {
 func (w *World) Clone() *World {
 	c := *w
 	c.Tiles = append([]Tile(nil), w.Tiles...)
+	if w.Immigration != nil {
+		s := *w.Immigration
+		s.Queue = append([]ImmigrationCohort{}, s.Queue...)
+		c.Immigration = &s
+	}
 	if w.Traffic != nil {
 		s := *w.Traffic
 		s.Queues = copyMap(w.Traffic.Queues)

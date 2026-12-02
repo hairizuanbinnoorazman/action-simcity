@@ -64,3 +64,16 @@ func TestPassengerFacilitiesExcludeCargoAndEnclosedWater(t *testing.T) {
 		t.Fatalf("external water rejected: %+v", g[2])
 	}
 }
+
+func TestPassengerGatewayReachableHomesAfterRoadCut(t *testing.T) {
+	w := starter(t)
+	a := Analyze(w)
+	if len(a.PassengerGateways) != 1 || a.PassengerGateways[0].ReachableHomes != 2 {
+		t.Fatal("connected housing not shown")
+	}
+	w.Tiles[10+64*Size].Road = ""
+	a = Analyze(w)
+	if len(a.PassengerGateways) != 1 || a.PassengerGateways[0].ReachableHomes != 0 {
+		t.Fatal("physical checkpoint misleadingly reaches disconnected homes")
+	}
+}
