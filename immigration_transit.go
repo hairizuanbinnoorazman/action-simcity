@@ -21,6 +21,7 @@ type immigrationTransit struct {
 	a                *Analysis
 	diagnostic       *immigrationTransit
 	checkedSuspended bool
+	entryLabels      []int
 	entryComponents  map[int]bool
 	frontages        map[int][]int
 	seats            map[string]int
@@ -29,6 +30,14 @@ type immigrationTransit struct {
 
 func newImmigrationTransit(w *World, a *Analysis, demand []*TransportReport) *immigrationTransit {
 	t := &immigrationTransit{w: w, a: a, trees: map[int]routeTree{}, entryComponents: map[int]bool{}, frontages: map[int][]int{}, seats: map[string]int{}, fares: map[string]int{}}
+	// Paths may connect walking catchments without connecting vehicle districts.
+	t.entryLabels = a.RoadLabels
+	for _, tile := range w.Tiles {
+		if tile.Road == "sharedPath" {
+			t.entryLabels, _ = Components(w, func(tile *Tile) bool { return ActiveSurface(tile.Road) })
+			break
+		}
+	}
 	active := false
 	for _, l := range a.Lines {
 		t.seats[l.ID] = l.Capacity * 2
@@ -36,8 +45,10 @@ func newImmigrationTransit(w *World, a *Analysis, demand []*TransportReport) *im
 		if l.Fleet > 0 && len(l.Legs) > 0 {
 			active = true
 			for _, station := range l.Stations {
-				for _, front := range goodsEntrances(w, station) {
-					t.entryComponents[a.RoadLabels[front]] = true
+				for _, front := range BuildingAdjacent(w, station) {
+					if ActiveSurface(w.Tiles[front].Road) {
+						t.entryComponents[t.entryLabels[front]] = true
+					}
 				}
 			}
 		}
@@ -82,14 +93,14 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 	}
 	canBoard := false
 	for _, front := range fronts {
-		if Front(t.w.Tiles[front].Road) && t.entryComponents[t.a.RoadLabels[front]] {
+		if Front(t.w.Tiles[front].Road) && t.entryComponents[t.entryLabels[front]] {
 			canBoard = true
 			break
 		}
 	}
 	canAlight := false
 	for _, front := range t.frontage(home) {
-		if t.entryComponents[t.a.RoadLabels[front]] {
+		if t.entryComponents[t.entryLabels[front]] {
 			canAlight = true
 			break
 		}

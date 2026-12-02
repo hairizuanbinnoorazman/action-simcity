@@ -345,6 +345,9 @@ func Adjacent(i int) []int {
 }
 func Front(k Key) bool  { return k == "road" || k == "avenue" || k == "busLane" }
 func IsRoad(k Key) bool { return Front(k) || k == "highway" || k == "ramp" }
+
+// ActiveSurface connects sidewalks and shared paths, excluding vehicle-only access.
+func ActiveSurface(k Key) bool { return Front(k) || k == "sharedPath" }
 func Population(w *World) int {
 	n := 0
 	for _, t := range w.Tiles {
@@ -523,6 +526,9 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 	}
 	switch def.Kind {
 	case "road":
+		if kind == "sharedPath" && ((t.Road != "" && t.Road != "sharedPath") || (t.Track != "" && t.Track != "metro")) {
+			return failure("Clear the existing road or surface track before laying a shared path.")
+		}
 		if t.Building != "" || t.PartOf > 0 {
 			return failure("Clear the building first.")
 		}

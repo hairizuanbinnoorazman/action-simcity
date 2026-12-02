@@ -436,7 +436,7 @@ func gradeTooSteepForNetwork(w *World, x, y int, kind string) bool {
 		if (kind == "rail" || kind == "lrt") && n.Track == Key(kind) && absInt(TileElevation(*n)-elev) > 1 {
 			return true
 		}
-		if IsRoad(Key(kind)) && IsRoad(n.Road) && absInt(TileElevation(*n)-elev) > 1 {
+		if (IsRoad(Key(kind)) || kind == "sharedPath") && (IsRoad(n.Road) || n.Road == "sharedPath") && absInt(TileElevation(*n)-elev) > 1 {
 			return true
 		}
 	}

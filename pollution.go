@@ -279,7 +279,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 			airSources["Expressway traffic"] += 4.5
 			noiseSources["Expressway noise"] += 14
 			carbonSources["Road traffic"] += 3.5
-		} else if t.Road != "" && a.Population > 0 {
+		} else if IsRoad(t.Road) && a.Population > 0 {
 			noise[i] += 2.0
 			if causeMask != nil {
 				causeMask[i] |= 1 << uint(srcLocalRoadNoise)

@@ -593,6 +593,14 @@
       ],
       "sector": "transport",
       "hint": "2\u00d72 international passenger terminal (24 jobs). Needs level dry land, a local road, utilities and externally connected water. Ships arrive in even-numbered months (32 seats); processes 16 immigrants/month, subject to housing and inland road capacity."
+    },
+    "sharedPath": {
+      "name": "Walking & cycling path",
+      "cost": 8,
+      "upkeep": 0.08,
+      "kind": "road",
+      "color": "#a3d895",
+      "hint": "Separate shared path for walking and cycling, including bridges. Connects local streets and other paths; no cars, lorries, buses, building frontage or new utility conduits. Buildings still need local roads for services. Clear existing roads or surface track first."
     }
   },
   "groups": {
@@ -601,7 +609,8 @@
       "avenue",
       "busLane",
       "highway",
-      "ramp"
+      "ramp",
+      "sharedPath"
     ],
     "Rail": [
       "rail",

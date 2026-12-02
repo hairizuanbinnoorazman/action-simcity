@@ -140,7 +140,7 @@ func ValidateWorld(w *World) error {
 		if !finite(t.SoilPollution) || t.SoilPollution < 0 || t.SoilPollution > 100 {
 			return bad("soil pollution")
 		}
-		if t.Road != "" && !IsRoad(t.Road) {
+		if t.Road != "" && !IsRoad(t.Road) && t.Road != "sharedPath" {
 			return bad("road")
 		}
 		if t.Track != "" && !isTrackKey(t.Track) {

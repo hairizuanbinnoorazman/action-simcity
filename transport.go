@@ -452,7 +452,7 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 	for i, t := range w.Tiles {
 		network.walkCosts[i] = 2
 		network.bikeCosts[i] = 1.6
-		if t.Road == "avenue" {
+		if t.Road == "avenue" || t.Road == "sharedPath" {
 			network.bikeCosts[i] = .5
 		}
 		network.carCosts[i] = .8
@@ -474,9 +474,9 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 			}
 			if RoadConnection(t, w.Tiles[j]) {
 				network.vehicleLinks[i] |= 1 << d
-				if Front(w.Tiles[j].Road) {
-					network.localLinks[i] |= 1 << d
-				}
+			}
+			if ActiveSurface(t.Road) && ActiveSurface(w.Tiles[j].Road) {
+				network.localLinks[i] |= 1 << d
 			}
 		}
 		st := a.Status[i]
@@ -506,7 +506,7 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 	}
 	for _, s := range stationIDs {
 		for _, front := range BuildingAdjacent(w, s) {
-			if Front(w.Tiles[front].Road) {
+			if ActiveSurface(w.Tiles[front].Road) {
 				add(nodes[s], front, 1, nil, "")
 				add(front, nodes[s], 1, nil, "")
 			}
