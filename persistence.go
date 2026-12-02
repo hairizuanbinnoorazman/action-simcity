@@ -540,7 +540,7 @@ func validateReports(w *World) error {
 		}
 	}
 	if r := l.Maritime; r != nil {
-		if !nonnegative(float64(r.FerryLines), float64(r.CargoPorts), float64(r.Marinas), r.CargoExported, r.CargoRevenue, float64(r.BottleneckedPort)) {
+		if !nonnegative(float64(r.PassengerPorts), float64(r.FerryLines), float64(r.CargoPorts), float64(r.Marinas), r.CargoExported, r.CargoRevenue, float64(r.BottleneckedPort)) {
 			return bad
 		}
 	}

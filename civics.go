@@ -54,6 +54,8 @@ func JobCount(w *World, kind string) int {
 		return 0
 	case "marina":
 		return 10
+	case "passengerPort":
+		return 24
 	case "cargoPort":
 		return 30
 	case "airport":

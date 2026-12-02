@@ -575,7 +575,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 			}
 		}
 		// Upfront waterfront validation so players aren't charged for placing ferry terminals/marinas/ports on dry land or decorative ponds!
-		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" {
+		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" || kind == "passengerPort" {
 			hasWater := false
 			for dy := 0; dy < fh && !hasWater; dy++ {
 				for dx := 0; dx < fw && !hasWater; dx++ {
@@ -800,7 +800,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		if t.Building == "" {
 			continue
 		}
-		if t.Building == "ferryTerminal" || t.Building == "marina" || t.Building == "cargoPort" {
+		if t.Building == "ferryTerminal" || t.Building == "marina" || t.Building == "cargoPort" || t.Building == "passengerPort" {
 			hasWaterBuildings = true
 		} else if t.Building == "busStop" {
 			hasBusStops = true
@@ -899,15 +899,15 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 				st.Reason = "No adjacent heavy railway for freight"
 			}
 		}
-		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" {
-			wComp, wExt := adjacentWaterComponent(w, waterLabels, waterExt, i)
+		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" || kind == "passengerPort" {
+			wComp, _ := adjacentWaterComponent(w, waterLabels, waterExt, i)
 			st.WaterAdj = wComp >= 0
 			if st.Active && wComp < 0 {
 				st.Active = false
 				st.Reason = "Needs adjacent navigable river or canal"
-			} else if st.Active && kind == "cargoPort" && !wExt {
+			} else if st.Active && (kind == "cargoPort" || kind == "passengerPort") && !hasExternalWaterAccess(w, waterLabels, waterExt, i) {
 				st.Active = false
-				st.Reason = "Cargo port needs navigable water connected to the map edge"
+				st.Reason = catalog.Tools[kind].Name + " needs navigable water connected to the map edge"
 			}
 		}
 		if st.Active {

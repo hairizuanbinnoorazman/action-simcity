@@ -78,10 +78,16 @@ Immigration processing belongs inside airports and passenger-capable ferry/seapo
 
 Future arrival allocation must identify each gateway, its passenger/immigration throughput, queues and inland route. Road checkpoints share finite road capacity with cars, buses and cargo; freight congestion can delay arrivals. Integrated passenger gateways must account for service schedules, arrival cohorts, processing and onward transport to actual housing capacity. No gateway creates residents before processing and a reachable home; unavailable gateways hold or reroute arrivals explicitly. Inspectors must distinguish tourist visits, new residents, crews and freight/customs rather than conflating cargo with immigration.
 
-This requirement remains pending: current housing growth is aggregate and does not yet route immigrants through immigration checkpoints. Existing urban ferries are not proof of an international passenger service, and a full passenger seaport remains to be added.
+This requirement remains pending: current housing growth is aggregate and does not yet route immigrants through immigration checkpoints. Existing urban ferries are not proof of an international passenger service, and scheduled international passenger seaport service remains to be added. A physical terminal facility is now available as described below.
 
 ### Gateway discovery foundation — 2026-12-02
 
 Full backend snapshots now expose `analysis.passengerGateways`, a deterministic physical-access inventory. Contiguous compatible boundary road cells form one automatic checkpoint; separate crossings remain distinct even when connected inland. Removing a boundary road updates the inventory immediately. Passenger airports, private jet terminals and ferry terminals appear with facility eligibility and failure reasons. Cargo airports, cargo ports and leisure marinas do not count as passenger gateways. Ferry eligibility requires externally connected water and local utility/road access, independently of whether an urban ferry route exists.
 
 This inventory does not yet process arrivals, reserve seats, allocate inland routes or gate housing growth. `eligible` describes physical facility access, not an operating international service. Passenger seaports, schedules, conserved arrival queues and traffic-sharing allocation remain pending as specified above.
+
+### Passenger seaport facility — 2026-12-02
+
+Air & Sea now includes a dedicated 2×2 Passenger seaport: $3,600 construction, $28 monthly upkeep, 24 transport-sector jobs, 4 power and 2 water/sewer demand. It uses level dry land with local road frontage and adjacent navigable water connected to the map edge. The active-facility count appears under Tourism; losing utilities, frontage or the external water path disables operation. Its own maritime air/water/noise/carbon footprint is included. It has no cargo-import/export function and does not require a second local ferry terminal. Construction/inspection, footprint demolition, autosave and passenger-gateway discovery use the regular backend paths.
+
+This provides the physical international passenger facility. Ship schedules, passenger cohorts, immigration processing, tourism arrivals through this terminal and onward arrival routes are still pending; the active count must not be interpreted as completed passenger journeys.

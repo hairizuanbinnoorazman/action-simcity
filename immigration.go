@@ -36,7 +36,7 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 			}
 			result = append(result, PassengerGateway{Anchor: i, Kind: "roadCheckpoint", Cells: cells, Component: a.RoadLabels[i], Eligible: true})
 		}
-		if t.Building != "airport" && t.Building != "privateJet" && t.Building != "ferryTerminal" {
+		if t.Building != "airport" && t.Building != "privateJet" && t.Building != "ferryTerminal" && t.Building != "passengerPort" {
 			continue
 		}
 		g := PassengerGateway{Anchor: i, Kind: string(t.Building), Cells: FootprintCells(w, i), Component: -1, Reason: "Facility unavailable"}
@@ -46,7 +46,7 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 				g.Reason = ""
 			}
 		}
-		if t.Building == "ferryTerminal" {
+		if t.Building == "ferryTerminal" || t.Building == "passengerPort" {
 			// Local ferry route availability is independent of international access.
 			// A second urban terminal must not be required for a passenger gateway.
 			if st := a.Status[i]; st != nil {
@@ -58,7 +58,7 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 			if waterLabels == nil {
 				waterLabels, waterExternal = WaterComponents(w)
 			}
-			_, external := adjacentWaterComponent(w, waterLabels, waterExternal, i)
+			external := hasExternalWaterAccess(w, waterLabels, waterExternal, i)
 			if !external {
 				g.Eligible = false
 				g.Reason = "International arrivals need navigable water connected to the map edge"

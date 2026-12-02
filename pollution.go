@@ -125,6 +125,8 @@ func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
 		return pollutionEmitter{air: 24 * cleanFactor, noise: 42, carbon: 32 * cleanFactor, radius: 8, sourceID: srcAviation}
 	case "privateJet":
 		return pollutionEmitter{air: 16 * cleanFactor, noise: 34, carbon: 26 * cleanFactor, radius: 7, sourceID: srcPrivateJet}
+	case "passengerPort":
+		return pollutionEmitter{air: 12 * cleanFactor, water: 10 * cleanFactor, noise: 22, carbon: 16 * cleanFactor, radius: 6, sourceID: srcMaritime}
 	case "cargoPort":
 		return pollutionEmitter{air: 18 * cleanFactor, water: 18 * cleanFactor, soil: 2.5, noise: 26, carbon: 22 * cleanFactor, radius: 7, sourceID: srcMaritime}
 	case "marina":

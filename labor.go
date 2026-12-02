@@ -83,7 +83,7 @@ func buildingSector(kind Key) string {
 		return "industry"
 	case "shop", "hotel", "mall", "expo", "concert", "landmark", "marina":
 		return "retail_tourism"
-	case "stationRail", "stationMetro", "stationLrt", "stationTram", "busStop", "busDepot", "ferryTerminal", "cargoPort", "airport", "cargoAirport", "privateJet":
+	case "stationRail", "stationMetro", "stationLrt", "stationTram", "busStop", "busDepot", "ferryTerminal", "passengerPort", "cargoPort", "airport", "cargoAirport", "privateJet":
 		return "transport"
 	case "power", "solar", "battery", "water", "well", "sewage", "tank":
 		return "utilities"

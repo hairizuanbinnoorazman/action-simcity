@@ -8,6 +8,7 @@ import (
 // ==================== MARITIME & AVIATION ====================
 
 type MaritimeReport struct {
+	PassengerPorts   int     `json:"passengerPorts"`
 	CargoImported    float64 `json:"cargoImported"`
 	FerryLines       int     `json:"ferryLines"`
 	CargoPorts       int     `json:"cargoPorts"`
@@ -54,6 +55,16 @@ func adjacentWaterComponent(w *World, waterLabels []int, waterExt []bool, anchor
 	return -1, false
 }
 
+// Check all berths: a nearby enclosed water component must not hide an open one.
+func hasExternalWaterAccess(w *World, labels []int, external []bool, anchor int) bool {
+	for _, j := range BuildingAdjacent(w, anchor) {
+		if w.Tiles[j].Terrain == "water" && labels[j] >= 0 && external[labels[j]] {
+			return true
+		}
+	}
+	return false
+}
+
 func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport) (*MaritimeReport, *AviationReport, float64) {
 	mar := &MaritimeReport{}
 	avi := &AviationReport{}
@@ -82,7 +93,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			if st.Component >= 0 {
 				compPop[st.Component] += w.Tiles[i].Pop
 			}
-		case "marina", "cargoPort", "airport", "cargoAirport", "privateJet":
+		case "marina", "passengerPort", "cargoPort", "airport", "cargoAirport", "privateJet":
 			hasPortsOrAir = true
 		}
 	}
@@ -108,6 +119,10 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 		case "marina":
 			if st.Active {
 				mar.Marinas++
+			}
+		case "passengerPort":
+			if st.Active {
+				mar.PassengerPorts++
 			}
 		case "cargoPort":
 			if !st.Active {

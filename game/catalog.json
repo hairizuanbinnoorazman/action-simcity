@@ -581,6 +581,18 @@
       "cost": 0,
       "color": "#c6c4b9",
       "hint": "Cancel zoning and unfinished development. Existing occupied buildings remain; clear abandoned buildings or restore them first."
+    },
+    "passengerPort": {
+      "name": "Passenger seaport",
+      "cost": 3600,
+      "upkeep": 28,
+      "color": "#70bed2",
+      "footprint": [
+        2,
+        2
+      ],
+      "sector": "transport",
+      "hint": "2\u00d72 international passenger terminal (24 jobs). Needs level dry land, a local road, utilities and navigable water connected to the map edge. Immigration schedules and processing are under development."
     }
   },
   "groups": {
@@ -652,6 +664,7 @@
     "Air & Sea": [
       "ferryTerminal",
       "marina",
+      "passengerPort",
       "cargoPort",
       "airport",
       "cargoAirport",

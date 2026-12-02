@@ -111,6 +111,8 @@ func UtilityDemand(t Tile) (float64, float64) {
 		return 1.5, .5
 	case "marina":
 		return 2.0, 1.0
+	case "passengerPort":
+		return 4.0, 2.0
 	case "cargoPort":
 		return 5.0, 2.0
 	case "airport":

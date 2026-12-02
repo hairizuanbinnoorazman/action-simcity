@@ -295,8 +295,8 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, c
 		if t.Terrain == "water" {
 			// Guard against deleting river channels directly under waterfront terminals/ports.
 			for _, j := range Adjacent(idx) {
-				nb := w.Tiles[j].Building
-				if nb == "ferryTerminal" || nb == "marina" || nb == "cargoPort" {
+				nb := w.Tiles[AnchorIndex(w, j)].Building
+				if nb == "ferryTerminal" || nb == "marina" || nb == "cargoPort" || nb == "passengerPort" {
 					return cur, t.Terrain, false, false, "Cannot reclaim water directly beside an active waterfront terminal or port.", false, true
 				}
 			}

@@ -61,7 +61,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 | Separate Air, Water, persistent Soil and Noise pollution meters (citywide average + worst hotspots), separate Carbon accounting, map overlays and clean-air/remediation mitigation | Abstract 0–100 indexes rather than calibrated physical AQI/dB/chemical concentrations |
 | Reconciled labor/sector employment dashboard (working-age, labor force, not-in-labor-force, students, retired, vacancies, skill mismatch), resentment index with named causes, protest → strike → riot escalation and training/relief policies | Aggregate demographic ratios and deterministic unrest thresholds rather than individual citizen agents |
 | Tourism & venues: Hotels, 2×2 Large malls (with local shop competition), Expo centres, Concert halls, Designer landmarks (diminishing returns), scheduled/cancellable events, arrival/departure surges and reputation | Monthly event calendar and aggregate visitor cohorts rather than individual tourist itineraries |
-| Maritime (ferries, marinas, 2×2 cargo ports), Aviation (2×2 passenger/cargo airports, private jet terminals) and 5-stage Space sector (Space R&D campus, Launch complex, Recovery & refurb pad, expendable → mature reusable rockets, booster lifecycle, regional contracts & AI rivals) | Abstract regional rivals (Harbor Orbital / Highland Launch) and deterministic launch/recovery rolls; no intercity cruise ships yet |
+| Maritime (ferries, marinas, 2×2 cargo ports and passenger seaport facilities), Aviation (2×2 passenger/cargo airports, private jet terminals) and 5-stage Space sector (Space R&D campus, Launch complex, Recovery & refurb pad, expendable → mature reusable rockets, booster lifecycle, regional contracts & AI rivals) | Abstract regional rivals (Harbor Orbital / Highland Launch) and deterministic launch/recovery rolls; passenger seaports have physical service checks; scheduled intercity ships and immigration processing remain unfinished |
 | Food/goods transfers with civilian reserves and delayed delivery | External recipients are counters; full regional diplomacy and optional strategic warfare remain planned |
 | Native Go authority, validated API, shared state, durable saves/checkpoints and legacy import | Local Linux server, one shared city; no accounts, public hosting, per-player permissions or world partitioning |
 
@@ -121,6 +121,7 @@ go run . -listen 127.0.0.1:18080 -data /tmp/civic-frontier-qa
 npm ci
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:zoning-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:passenger-port-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:traffic-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:commute-browser
