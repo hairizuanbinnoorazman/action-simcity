@@ -124,6 +124,7 @@ go run . -listen 127.0.0.1:18080 -data /tmp/civic-frontier-qa
 # In another terminal:
 npm ci
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:utilities-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:zoning-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:passenger-port-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:immigration-browser

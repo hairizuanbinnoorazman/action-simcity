@@ -693,6 +693,17 @@ function focusTransitControls(id) {
   const card=[...document.querySelectorAll('[data-line]')].find(c=>c.dataset.line===id);
   card?.scrollIntoView({block:'nearest'});card?.querySelector('[data-config="fleet"]')?.focus();
 }
+function completedStorageFlows(current) {
+  const previous=world.last.utilities;
+  const battery=(current.power.storageCapacity||0)||(previous?.power.storageCapacity||0);
+  const tank=(current.water.storageCapacity||0)||(previous?.water.storageCapacity||0);
+  if(!battery&&!tank)return '';
+  if(!previous)return '<p class="description">Advance a month to see completed storage flows. Live discharge previews use current demand and remaining stock.</p>';
+  return `<div id="storage-completed"><h3>Storage flows · completed month ${world.month}</h3>`+
+    (battery?metric('Battery charge / discharge · completed', `+${previous.power.charged.toFixed(1)} / −${previous.power.discharged.toFixed(1)}`):'')+
+    (tank?metric('Tank charge / discharge · completed', `+${previous.water.charged.toFixed(1)} / −${previous.water.discharged.toFixed(1)}`):'')+
+    '<p class="description">These flows changed stored quantities during the last monthly update. Live discharge previews recalculate from the current network, demand and remaining stock.</p></div>';
+}
 function immigrationSummary() {
   const r=world.last.immigration,gateways=analysis.passengerGateways||[];
   const usable=gateways.filter(g=>g.eligible&&g.reachableHomes>0);
@@ -869,13 +880,14 @@ function renderPanel() {
 
     // --- Utilities ---
     text += '<h3>Utilities · current network</h3>' +
-      metric('Power: generated / demand', `${u.power.available.toFixed(1)} / ${u.power.demand.toFixed(1)}`) +
-      ((u.power.storageCapacity || 0) > 0 ? metric('Batteries: stored / discharge', `${(u.power.stored || 0).toFixed(1)}/${u.power.storageCapacity.toFixed(0)} · −${(u.power.discharged || 0).toFixed(1)}/mo`) : '') +
+      metric('Power: generation capacity / demand', `${u.power.available.toFixed(1)} / ${u.power.demand.toFixed(1)}`) +
+      ((u.power.storageCapacity || 0) > 0 ? metric('Batteries: stored / live discharge preview', `${(u.power.stored || 0).toFixed(1)}/${u.power.storageCapacity.toFixed(0)} · −${(u.power.discharged || 0).toFixed(1)}/mo`) : '') +
       metric('Power deliverable', u.power.delivered.toFixed(1)) +
-      metric('Water: pumping / demand', `${u.water.available.toFixed(1)} / ${u.water.demand.toFixed(1)}`) +
-      ((u.water.storageCapacity || 0) > 0 ? metric('Tanks: stored / discharge', `${(u.water.stored || 0).toFixed(1)}/${u.water.storageCapacity.toFixed(0)} · −${(u.water.discharged || 0).toFixed(1)}/mo`) : '') +
+      metric('Water: pump capacity / demand', `${u.water.available.toFixed(1)} / ${u.water.demand.toFixed(1)}`) +
+      ((u.water.storageCapacity || 0) > 0 ? metric('Tanks: stored / live discharge preview', `${(u.water.stored || 0).toFixed(1)}/${u.water.storageCapacity.toFixed(0)} · −${(u.water.discharged || 0).toFixed(1)}/mo`) : '') +
       metric('Water deliverable', u.water.delivered.toFixed(1)) +
       metric('Sewage treated / generated', `${u.sewage.treated.toFixed(1)} / ${u.sewage.demand.toFixed(1)}`);
+    text += completedStorageFlows(u);
     for (const field of ['cable', 'pipe', 'sewer']) {
       const totals = field === 'cable' ? u.power : field === 'pipe' ? u.water : { demand: u.sewage.demand, delivered: u.sewage.treated };
       if (totals.demand > totals.delivered + 1e-6) {

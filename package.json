@@ -25,7 +25,8 @@
     "test:traffic-browser": "node tests/traffic-browser.mjs",
     "test:passenger-port-browser": "node tests/passenger-port-browser.mjs",
     "test:immigration-browser": "node tests/immigration-browser.mjs",
-    "test:immigration-transit-browser": "node tests/immigration-transit-browser.mjs"
+    "test:immigration-transit-browser": "node tests/immigration-transit-browser.mjs",
+    "test:utilities-browser": "node tests/utilities-browser.mjs"
   },
   "devDependencies": {
     "playwright": "1.58.2"

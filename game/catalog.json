@@ -153,7 +153,7 @@
       "kind": "utility",
       "field": "cable",
       "color": "#f4d36f",
-      "hint": "Drag to upgrade a corridor. 120 units/month underground cable. Connect power sources to consumers, independently of roads."
+      "hint": "Drag to upgrade a corridor. 120 units/month underground cable. Connect power sources to consumers, independently of roads. Repairs with this tool install main capacity (120 units/month), including on a removed local conduit."
     },
     "pipe": {
       "name": "Water main",
@@ -162,7 +162,7 @@
       "kind": "utility",
       "field": "pipe",
       "color": "#69d2e4",
-      "hint": "Drag to upgrade a corridor. 60 units/month underground pipe. Connect pumps and tanks to consumers."
+      "hint": "Drag to upgrade a corridor. 60 units/month underground pipe. Connect pumps and tanks to consumers. Repairs with this tool install main capacity (60 units/month), including on a removed local conduit."
     },
     "sewer": {
       "name": "Sewer main",
@@ -171,7 +171,7 @@
       "kind": "utility",
       "field": "sewer",
       "color": "#c5a287",
-      "hint": "Drag to upgrade a corridor. 60 units/month sewer. Connect wastewater consumers to powered treatment."
+      "hint": "Drag to upgrade a corridor. 60 units/month sewer. Connect wastewater consumers to powered treatment. Repairs with this tool install main capacity (60 units/month), including on a removed local conduit."
     },
     "cutCable": {
       "name": "Remove cable",

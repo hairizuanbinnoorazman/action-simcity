@@ -308,7 +308,45 @@ func (f *flowGraph) max(source, sink int) float64 {
 	}
 	return total
 }
-func solveUtility(w *World, field string, producers []supply, consumers []demand, used map[int]float64) flowResult {
+
+// One analysis solves multiple utility/storage flows sequentially. Reuse only
+// private scratch; returned maps copy values and never retain this graph.
+type utilityWorkspace struct {
+	graph                        flowGraph
+	inputs, outputs              []int
+	conduits, sources, receivers map[int]int
+}
+
+func utilityBuffer[T any](buffer []T, capacity int) []T {
+	if cap(buffer) < capacity {
+		return make([]T, 0, capacity)
+	}
+	return buffer[:0]
+}
+func (s *utilityWorkspace) reset(nodes, edges int) *flowGraph {
+	f := &s.graph
+	f.head = utilityBuffer(f.head, nodes)
+	f.to = utilityBuffer(f.to, edges)
+	f.next = utilityBuffer(f.next, edges)
+	f.capacity = utilityBuffer(f.capacity, edges)
+	s.inputs = resizeBuffer(s.inputs, Count)
+	s.outputs = resizeBuffer(s.outputs, Count)
+	for i := range s.inputs {
+		s.inputs[i] = -1
+	}
+	if s.conduits == nil {
+		s.conduits = map[int]int{}
+		s.sources = map[int]int{}
+		s.receivers = map[int]int{}
+	} else {
+		clear(s.conduits)
+		clear(s.sources)
+		clear(s.receivers)
+	}
+	return f
+}
+
+func solveUtility(w *World, field string, producers []supply, consumers []demand, used map[int]float64, workspace *utilityWorkspace) flowResult {
 	out := emptyFlow()
 	hasSource, hasDemand := false, false
 	for _, s := range producers {
@@ -345,13 +383,10 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		}
 	}
 	edgeCapacity *= 2 // Every forward edge has a residual reverse edge.
-	f := &flowGraph{head: make([]int, 0, nodeCapacity), to: make([]int, 0, edgeCapacity), next: make([]int, 0, edgeCapacity), capacity: make([]float64, 0, edgeCapacity)}
+	f := workspace.reset(nodeCapacity, edgeCapacity)
 	source, sink := f.node(), f.node()
-	inputs, outputs := make([]int, Count), make([]int, Count)
-	for i := range inputs {
-		inputs[i] = -1
-	}
-	conduits, sources, receivers := map[int]int{}, map[int]int{}, map[int]int{}
+	inputs, outputs := workspace.inputs, workspace.outputs
+	conduits, sources, receivers := workspace.conduits, workspace.sources, workspace.receivers
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
 		level := UtilityLevel(*t, field)
@@ -485,7 +520,7 @@ func combineUsage(a, b map[int]float64) map[int]float64 {
 	}
 	return r
 }
-func chargeStorage(w *World, field string, sources []supply, main flowResult, stores []store) flowResult {
+func chargeStorage(w *World, field string, sources []supply, main flowResult, stores []store, workspace *utilityWorkspace) flowResult {
 	remaining := []supply{}
 	for _, s := range sources {
 		if !s.storage {
@@ -501,9 +536,10 @@ func chargeStorage(w *World, field string, sources []supply, main flowResult, st
 			}
 		}
 	}
-	return solveUtility(w, field, remaining, targets, main.used)
+	return solveUtility(w, field, remaining, targets, main.used, workspace)
 }
 func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
+	workspace := &utilityWorkspace{}
 	consumers := []demand{}
 	generators := []supply{}
 	batteries, tanks := []store{}, []store{}
@@ -530,8 +566,8 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	for _, s := range batteries {
 		powerSources = append(powerSources, supply{s.i, math.Min(8, s.stored), true})
 	}
-	power := solveUtility(w, "cable", powerSources, consumers, nil)
-	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries)
+	power := solveUtility(w, "cable", powerSources, consumers, nil, workspace)
+	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries, workspace)
 	powered := func(i int) bool {
 		need, _ := UtilityDemand(w.Tiles[i])
 		return need == 0 || power.delivered[i] >= need-1e-7
@@ -561,8 +597,8 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	for _, s := range tanks {
 		waterSources = append(waterSources, supply{s.i, math.Min(8, s.stored), true})
 	}
-	water := solveUtility(w, "pipe", waterSources, waterDemand, nil)
-	waterCharge := chargeStorage(w, "pipe", waterSources, water, tanks)
+	water := solveUtility(w, "pipe", waterSources, waterDemand, nil, workspace)
+	waterCharge := chargeStorage(w, "pipe", waterSources, water, tanks, workspace)
 	sewageDemand := []demand{}
 	for _, c := range waterDemand {
 		ratio := .8
@@ -571,7 +607,7 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 		}
 		sewageDemand = append(sewageDemand, demand{c.i, water.delivered[c.i] * ratio, c.priority})
 	}
-	sewage := solveUtility(w, "sewer", treatment, sewageDemand, nil)
+	sewage := solveUtility(w, "sewer", treatment, sewageDemand, nil, workspace)
 	out := UtilityAnalysis{Services: map[int]UtilityService{}, NetworkUsage: map[string]map[int]float64{"cable": combineUsage(power.used, powerCharge.used), "pipe": combineUsage(water.used, waterCharge.used), "sewer": sewage.used}, BatteryChanges: []Change{}, TankChanges: []Change{}}
 	genCap := map[int]float64{}
 	for _, g := range generators {
