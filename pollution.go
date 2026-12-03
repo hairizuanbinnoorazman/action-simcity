@@ -153,7 +153,7 @@ func buildingPollution(w *World, t *Tile, active bool, factoryLoad float64) poll
 	return pollutionEmitter{}
 }
 
-func spreadCombined(air, water, soil, noise []float64, causeMask []uint32, cx, cy, radius int, aAmt, wAmt, sAmt, nAmt float64, srcID int) {
+func spreadCombined(gridSize int, air, water, soil, noise []float64, causeMask []uint32, cx, cy, radius int, aAmt, wAmt, sAmt, nAmt float64, srcID int) {
 	if radius <= 0 || radius > 10 {
 		return
 	}
@@ -170,15 +170,15 @@ func spreadCombined(air, water, soil, noise []float64, causeMask []uint32, cx, c
 		bit = 1 << uint(srcID)
 	}
 	yMin := maxInt(0, cy-radius)
-	yMax := minInt(Size-1, cy+radius)
+	yMax := minInt(gridSize-1, cy+radius)
 	xMin := maxInt(0, cx-radius)
-	xMax := minInt(Size-1, cx+radius)
+	xMax := minInt(gridSize-1, cx+radius)
 	for ny := yMin; ny <= yMax; ny++ {
 		ady := ny - cy
 		if ady < 0 {
 			ady = -ady
 		}
-		row := ny * Size
+		row := ny * gridSize
 		for nx := xMin; nx <= xMax; nx++ {
 			adx := nx - cx
 			if adx < 0 {
@@ -238,11 +238,11 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	if factories == nil {
 		factories = AnalyzeFactories(w, a)
 	}
-	air := make([]float64, Count)
-	water := make([]float64, Count)
-	soil := make([]float64, Count)
-	soilDep := make([]float64, Count)
-	noise := make([]float64, Count)
+	air := make([]float64, w.CellCount())
+	water := make([]float64, w.CellCount())
+	soil := make([]float64, w.CellCount())
+	soilDep := make([]float64, w.CellCount())
+	noise := make([]float64, w.CellCount())
 	hasZones := false
 	for _, t := range w.Tiles {
 		if t.Zone != "" {
@@ -252,7 +252,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	}
 	var causeMask []uint32
 	if includeTileMap || hasZones {
-		causeMask = make([]uint32, Count)
+		causeMask = make([]uint32, w.CellCount())
 	}
 
 	airSources := map[string]float64{}
@@ -277,9 +277,9 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	// Active building emitters & road/rail noise/air.
 	for i := range w.Tiles {
 		t := &w.Tiles[i]
-		x, y := i%Size, i/Size
+		x, y := i%w.Size, i/w.Size
 		if t.Road == "highway" {
-			spreadCombined(air, nil, nil, noise, causeMask, x, y, 4, 4.5, 0, 0, 14, srcHighwayNoise)
+			spreadCombined(w.Size, air, nil, nil, noise, causeMask, x, y, 4, 4.5, 0, 0, 14, srcHighwayNoise)
 			airSources["Expressway traffic"] += 4.5
 			noiseSources["Expressway noise"] += 14
 			carbonSources["Road traffic"] += 3.5
@@ -290,10 +290,10 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 			}
 		}
 		if t.Track == "rail" {
-			spreadCombined(nil, nil, nil, noise, causeMask, x, y, 3, 0, 0, 0, 10, srcRailNoise)
+			spreadCombined(w.Size, nil, nil, nil, noise, causeMask, x, y, 3, 0, 0, 0, 10, srcRailNoise)
 			noiseSources["Rail noise"] += 5
 		} else if t.Track == "lrt" || t.Track == "tram" {
-			spreadCombined(nil, nil, nil, noise, causeMask, x, y, 2, 0, 0, 0, 5, srcLightRailNoise)
+			spreadCombined(w.Size, nil, nil, nil, noise, causeMask, x, y, 2, 0, 0, 0, 5, srcLightRailNoise)
 			noiseSources["Light rail noise"] += 2.5
 		}
 
@@ -309,7 +309,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 			if t.Building == "concert" && hasEventOnTile(w, i, w.Month+1) {
 				noiseBoost += 22
 			}
-			spreadCombined(air, water, soilDep, noise, causeMask, x, y, e.radius, e.air, e.water, e.soil, noiseBoost, e.sourceID)
+			spreadCombined(w.Size, air, water, soilDep, noise, causeMask, x, y, e.radius, e.air, e.water, e.soil, noiseBoost, e.sourceID)
 			if e.air > 0 {
 				airSources[label] += e.air
 			}
@@ -329,11 +329,11 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 		if st != nil && st.SewageDemand > st.SewageTreated+0.05 {
 			untreated := st.SewageDemand - st.SewageTreated
 			amt := math.Min(45, untreated*14)
-			spreadCombined(nil, water, nil, nil, causeMask, x, y, 5, 0, amt, 0, 0, srcSewage)
-			for dy := 2; dy <= 10 && y+dy < Size; dy += 2 {
+			spreadCombined(w.Size, nil, water, nil, nil, causeMask, x, y, 5, 0, amt, 0, 0, srcSewage)
+			for dy := 2; dy <= 10 && y+dy < w.Size; dy += 2 {
 				downstream := amt * (1.0 - float64(dy)/12.0) * 0.65
 				if downstream > 0.5 {
-					spreadCombined(nil, water, nil, nil, causeMask, x, y+dy, 2, 0, downstream, 0, 0, srcDownstreamSewage)
+					spreadCombined(w.Size, nil, water, nil, nil, causeMask, x, y+dy, 2, 0, downstream, 0, 0, srcDownstreamSewage)
 				}
 			}
 			waterSources["Untreated sewage"] += amt
@@ -341,7 +341,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	}
 
 	// Merge live soil deposit with persistent ground contamination.
-	for i := 0; i < Count; i++ {
+	for i := 0; i < w.CellCount(); i++ {
 		if soilDep[i] > 0 {
 			soil[i] += soilDep[i]
 		}
@@ -361,17 +361,17 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 		if !isActivePark && t.Surface != "trees" {
 			continue
 		}
-		x, y := i%Size, i/Size
+		x, y := i%w.Size, i/w.Size
 		buff := 2.5
 		if isActivePark {
 			buff = 4.0
 		}
 		yMin := maxInt(0, y-2)
-		yMax := minInt(Size-1, y+2)
+		yMax := minInt(w.Size-1, y+2)
 		xMin := maxInt(0, x-2)
-		xMax := minInt(Size-1, x+2)
+		xMax := minInt(w.Size-1, x+2)
 		for ny := yMin; ny <= yMax; ny++ {
-			row := ny * Size
+			row := ny * w.Size
 			for nx := xMin; nx <= xMax; nx++ {
 				idx := row + nx
 				if air[idx] > 0 {
@@ -398,7 +398,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 		out.Tiles = make(map[int]TileExposure, 512)
 	}
 	if !includeTileMap {
-		out.homeMax = make([]float32, Count)
+		out.homeMax = make([]float32, w.CellCount())
 		out.soilDep = soilDep
 	}
 
@@ -538,7 +538,7 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 	}
 	deposit := a.Pollution.soilDep
 	if deposit == nil {
-		deposit = make([]float64, Count)
+		deposit = make([]float64, w.CellCount())
 		for i := range w.Tiles {
 			t := &w.Tiles[i]
 			if t.Building == "" {
@@ -550,8 +550,8 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 			}
 			e := buildingPollution(w, t, true, factories[i].EmissionFactor)
 			if e.soil > 0 {
-				x, y := i%Size, i/Size
-				spreadCombined(nil, nil, deposit, nil, nil, x, y, e.radius, 0, 0, e.soil, 0, -1)
+				x, y := i%w.Size, i/w.Size
+				spreadCombined(w.Size, nil, nil, deposit, nil, nil, x, y, e.radius, 0, 0, e.soil, 0, -1)
 			}
 		}
 	}

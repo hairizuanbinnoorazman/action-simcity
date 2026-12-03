@@ -35,10 +35,10 @@ func clearZone(t *Tile) {
 	t.Abandoned = false
 }
 func PaintZone(w *World, x, y int, kind string, density int) Result {
-	if x < 0 || x >= Size || y < 0 || y >= Size {
+	if x < 0 || x >= w.Size || y < 0 || y >= w.Size {
 		return failure("Choose a map tile.")
 	}
-	i := y*Size + x
+	i := y*w.Size + x
 	t := &w.Tiles[i]
 	if kind == "dezone" {
 		if t.Zone == "" {
@@ -87,7 +87,7 @@ func PaintZone(w *World, x, y int, kind string, density int) Result {
 
 	message := fmt.Sprintf("%s zoning, density limit %d. Private construction needs demand, access and projected utilities; no building is created yet.", zone, density)
 	frontage := false
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		if Front(w.Tiles[j].Road) {
 			frontage = true
 			break
@@ -183,7 +183,7 @@ func zoneDemand(w *World, a *Analysis) ZoneDemand {
 	return ZoneDemand{residential, maxInt(0, desiredShops-shops), maxInt(0, desiredFactories-factories)}
 }
 func zoneFront(w *World, a *Analysis, i int) int {
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		if Front(w.Tiles[j].Road) {
 			return a.RoadLabels[j]
 		}
@@ -376,9 +376,9 @@ func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, s
 		if t.ZoneBuild > 0 {
 			if status := p.Status[i]; status == nil || !status.Active {
 				if status != nil {
-					return nil, nil, fmt.Sprintf("Projected utilities cannot support committed construction at (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%Size, i/Size, status.PowerDelivered, status.PowerDemand, status.WaterDelivered, status.WaterDemand, status.SewageTreated, status.SewageDemand)
+					return nil, nil, fmt.Sprintf("Projected utilities cannot support committed construction at (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%w.Size, i/w.Size, status.PowerDelivered, status.PowerDemand, status.WaterDelivered, status.WaterDemand, status.SewageTreated, status.SewageDemand)
 				}
-				return nil, nil, fmt.Sprintf("Committed construction at (%d, %d) has no supplied road access.", i%Size, i/Size)
+				return nil, nil, fmt.Sprintf("Committed construction at (%d, %d) has no supplied road access.", i%w.Size, i/w.Size)
 			}
 		}
 	}
@@ -387,10 +387,10 @@ func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, s
 		if old != nil && old.Active && !w.Tiles[i].Abandoned {
 			now := p.Status[i]
 			if now == nil {
-				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d).", i%Size, i/Size)
+				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d).", i%w.Size, i/w.Size)
 			}
 			if !now.Active {
-				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%Size, i/Size, now.PowerDelivered, now.PowerDemand, now.WaterDelivered, now.WaterDemand, now.SewageTreated, now.SewageDemand)
+				return nil, nil, fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%w.Size, i/w.Size, now.PowerDelivered, now.PowerDemand, now.WaterDelivered, now.WaterDemand, now.SewageTreated, now.SewageDemand)
 			}
 		}
 	}
@@ -405,7 +405,7 @@ func zoneAccessReason(probe *World, p *Analysis, i int) string {
 		}
 		for _, mode := range []string{"car", "walk"} {
 			tree := makeRouteTree(probe, p, mode, jobs)
-			for _, f := range Adjacent(i) {
+			for _, f := range probe.Adjacent(i) {
 				if Front(probe.Tiles[f].Road) && finite(tree.distance[f]) {
 					return ""
 				}
@@ -488,8 +488,8 @@ func StepZones(w *World) *ZoneReport {
 	demand := zoneDemand(w, a)
 	checks, starts := 0, 0
 	cursor := w.ZoneCursor
-	for n := 0; n < Count; n++ {
-		i := (cursor + n) % Count
+	for n := 0; n < w.CellCount(); n++ {
+		i := (cursor + n) % w.CellCount()
 		t := &w.Tiles[i]
 		if t.Zone == "" {
 			continue
@@ -526,7 +526,7 @@ func StepZones(w *World) *ZoneReport {
 			continue
 		}
 		checks++
-		w.ZoneCursor = (i + 1) % Count
+		w.ZoneCursor = (i + 1) % w.CellCount()
 		probe, p, reason := zoneProjection(w, a, i, target)
 		if reason == "" {
 			reason = zoneAccessReason(probe, p, i)
@@ -586,11 +586,11 @@ func StepZones(w *World) *ZoneReport {
 }
 func validateZoning(w *World) error {
 	if r := w.Last.Zones; r != nil {
-		if r.Started < 0 || r.Started > 4 || r.Completed < 0 || r.Completed > 12 || r.Upgraded < 0 || r.Upgraded > 12 || r.Abandoned < 0 || r.Abandoned > Count || r.Recovered < 0 || r.Recovered > 12 || !finite(r.PrivateInvestment) || r.PrivateInvestment < 0 || r.PrivateInvestment > 1e12 || len(r.Events) > 120 {
+		if r.Started < 0 || r.Started > 4 || r.Completed < 0 || r.Completed > 12 || r.Upgraded < 0 || r.Upgraded > 12 || r.Abandoned < 0 || r.Abandoned > w.CellCount() || r.Recovered < 0 || r.Recovered > 12 || !finite(r.PrivateInvestment) || r.PrivateInvestment < 0 || r.PrivateInvestment > 1e12 || len(r.Events) > 120 {
 			return fmt.Errorf("invalid zoning report")
 		}
 		for _, e := range r.Events {
-			if !validTile(e.Tile) || e.Level < 0 || e.Level > 3 {
+			if !w.validTile(e.Tile) || e.Level < 0 || e.Level > 3 {
 				return fmt.Errorf("invalid zoning event")
 			}
 			switch e.Action {
@@ -600,7 +600,7 @@ func validateZoning(w *World) error {
 			}
 		}
 	}
-	if w.ZoneCursor < 0 || w.ZoneCursor >= Count {
+	if w.ZoneCursor < 0 || w.ZoneCursor >= w.CellCount() {
 		return fmt.Errorf("invalid zoning cursor")
 	}
 	for _, t := range w.Tiles {

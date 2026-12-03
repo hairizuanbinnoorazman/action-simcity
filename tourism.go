@@ -59,7 +59,7 @@ func hasEventOnTile(w *World, tile, month int) bool {
 }
 
 func ScheduleEvent(w *World, a *Analysis, venueTile int) Result {
-	if !validTile(venueTile) {
+	if !w.validTile(venueTile) {
 		return failure("Select a valid Expo centre or Concert hall.")
 	}
 	anchor := AnchorIndex(w, venueTile)
@@ -128,7 +128,7 @@ func CancelEvent(w *World, eventID int) Result {
 }
 
 func plazaHasAccess(w *World, idx int) bool {
-	for _, j := range Adjacent(idx) {
+	for _, j := range w.Adjacent(idx) {
 		nt := &w.Tiles[j]
 		if Front(nt.Road) || nt.Building != "" || nt.PartOf > 0 {
 			return true
@@ -138,19 +138,19 @@ func plazaHasAccess(w *World, idx int) bool {
 }
 
 func nearbyPlazaOrParkBonus(w *World, a *Analysis, anchor int) float64 {
-	ax, ay := anchor%Size, anchor/Size
+	ax, ay := anchor%w.Size, anchor/w.Size
 	bonus := 0.0
 	for dy := -3; dy <= 3; dy++ {
 		ny := ay + dy
-		if ny < 0 || ny >= Size {
+		if ny < 0 || ny >= w.Size {
 			continue
 		}
 		for dx := -3; dx <= 3; dx++ {
 			nx := ax + dx
-			if nx < 0 || nx >= Size {
+			if nx < 0 || nx >= w.Size {
 				continue
 			}
-			nIdx := ny*Size + nx
+			nIdx := ny*w.Size + nx
 			nt := &w.Tiles[nIdx]
 			if nt.Surface == "plaza" && plazaHasAccess(w, nIdx) {
 				bonus += 3.0

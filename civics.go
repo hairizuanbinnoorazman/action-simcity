@@ -130,7 +130,7 @@ type CivicReport struct {
 
 func localFronts(w *World, i int) []int {
 	r := []int{}
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		if Front(w.Tiles[j].Road) {
 			r = append(r, j)
 		}
@@ -138,7 +138,7 @@ func localFronts(w *World, i int) []int {
 	return r
 }
 func civicReach(w *World, i int) *Reach {
-	r := &Reach{make([]int, Count), make([]int, Count)}
+	r := &Reach{make([]int, w.CellCount()), make([]int, w.CellCount())}
 	for j := range r.distance {
 		r.distance[j] = -1
 		r.previous[j] = -1
@@ -153,7 +153,7 @@ func civicReach(w *World, i int) *Reach {
 		if r.distance[at] >= 24 {
 			continue
 		}
-		for _, j := range Adjacent(at) {
+		for _, j := range w.Adjacent(at) {
 			if RoadConnection(w.Tiles[at], w.Tiles[j]) && r.distance[j] < 0 {
 				r.distance[j] = r.distance[at] + 1
 				r.previous[j] = at

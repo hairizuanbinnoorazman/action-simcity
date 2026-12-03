@@ -32,7 +32,7 @@ func TileElevation(t Tile) int {
 func maxSlopeAt(w *World, i int) int {
 	e := TileElevation(w.Tiles[i])
 	m := 0
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		if w.Tiles[j].Terrain == "water" {
 			continue
 		}
@@ -48,7 +48,7 @@ func maxSlopeAt(w *World, i int) int {
 }
 
 func adjacentToNavigableWater(w *World, i int) bool {
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		if w.Tiles[j].Terrain == "water" {
 			return true
 		}
@@ -71,7 +71,7 @@ func terrainConflicts(w *World, i, newElev int, newTerrain string) (bool, string
 	oldElev := TileElevation(*t)
 	utilConflict := hasUtilityLayer(*t) && (newTerrain == "water" || newElev < oldElev)
 	// Prevent creating abrupt cliffs adjacent to existing roads/tracks/buildings (always checked, even when excavating water!).
-	for _, j := range Adjacent(i) {
+	for _, j := range w.Adjacent(i) {
 		n := &w.Tiles[j]
 		if n.Road != "" || n.Track != "" || n.Building != "" || n.PartOf > 0 {
 			diff := TileElevation(*n) - newElev
@@ -111,7 +111,7 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 	if radius > 2 {
 		radius = 2
 	}
-	if x < 0 || y < 0 || x >= Size || y >= Size {
+	if x < 0 || y < 0 || x >= w.Size || y >= w.Size {
 		return nil, TerrainPreview{OK: false, Reason: "Coordinates out of bounds.", Warnings: []string{}}
 	}
 	def, ok := catalog.Tools[tool]
@@ -130,10 +130,10 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 		for dy := -radius; dy <= radius; dy++ {
 			for dx := -radius; dx <= radius; dx++ {
 				tx, ty := x+dx, y+dy
-				if tx < 0 || ty < 0 || tx >= Size || ty >= Size {
+				if tx < 0 || ty < 0 || tx >= w.Size || ty >= w.Size {
 					continue
 				}
-				idx := ty*Size + tx
+				idx := ty*w.Size + tx
 				t := &w.Tiles[idx]
 				if t.Terrain == "water" || TileElevation(*t) > 1 {
 					continue
@@ -150,7 +150,7 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 		}
 		for q := 0; q < len(queue); q++ {
 			cur := queue[q]
-			for _, nb := range Adjacent(cur) {
+			for _, nb := range w.Adjacent(cur) {
 				if eligible[nb] && !canalNavigable[nb] {
 					canalNavigable[nb] = true
 					queue = append(queue, nb)
@@ -161,10 +161,10 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 	for dy := -radius; dy <= radius; dy++ {
 		for dx := -radius; dx <= radius; dx++ {
 			tx, ty := x+dx, y+dy
-			if tx < 0 || ty < 0 || tx >= Size || ty >= Size {
+			if tx < 0 || ty < 0 || tx >= w.Size || ty >= w.Size {
 				continue
 			}
-			idx := ty*Size + tx
+			idx := ty*w.Size + tx
 			t := &w.Tiles[idx]
 			if def.Kind == "landscape" {
 				if tool == "clearLandscape" {
@@ -294,7 +294,7 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, c
 	case "raise":
 		if t.Terrain == "water" {
 			// Guard against deleting river channels directly under waterfront terminals/ports.
-			for _, j := range Adjacent(idx) {
+			for _, j := range w.Adjacent(idx) {
 				nb := w.Tiles[AnchorIndex(w, j)].Building
 				if nb == "ferryTerminal" || nb == "marina" || nb == "cargoPort" || nb == "passengerPort" {
 					return cur, t.Terrain, false, false, "Cannot reclaim water directly beside an active waterfront terminal or port.", false, true
@@ -338,7 +338,7 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, c
 			return cur, t.Terrain, false, false, "Cannot smooth open water.", false, false
 		}
 		sum, cnt := cur, 1
-		for _, j := range Adjacent(idx) {
+		for _, j := range w.Adjacent(idx) {
 			if w.Tiles[j].Terrain != "water" {
 				sum += TileElevation(w.Tiles[j])
 				cnt++
@@ -415,7 +415,7 @@ func ApplyTerrain(w *World, x, y, radius int, tool string, targetElevation int) 
 }
 
 func gradeTooSteepForNetwork(w *World, x, y int, kind string) bool {
-	idx := y*Size + x
+	idx := y*w.Size + x
 	t := &w.Tiles[idx]
 	if t.Terrain == "water" || kind == "metro" {
 		return false
@@ -425,7 +425,7 @@ func gradeTooSteepForNetwork(w *World, x, y int, kind string) bool {
 	if maxSlopeAt(w, idx) > 1 {
 		return true
 	}
-	for _, j := range Adjacent(idx) {
+	for _, j := range w.Adjacent(idx) {
 		n := &w.Tiles[j]
 		if n.Terrain == "water" {
 			if elev > 1 {

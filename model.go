@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-const Size = 128
+const DefaultMapSize = 128
+const Size = DefaultMapSize
 const Count = Size * Size
 
 // Key preserves the browser save format's null empty layers.
@@ -159,6 +160,7 @@ type Tool struct {
 	Sector          string  `json:"sector,omitempty"`
 }
 type Catalog struct {
+	MapSizes   []int               `json:"mapSizes"`
 	Tools      map[string]Tool     `json:"tools"`
 	Groups     map[string][]string `json:"groups"`
 	Size       int                 `json:"size"`
@@ -183,17 +185,17 @@ func ToolFootprint(kind string) (int, int) {
 }
 
 func AnchorIndex(w *World, i int) int {
-	if !validTile(i) {
+	if !w.validTile(i) {
 		return i
 	}
-	if w.Tiles[i].PartOf > 0 && validTile(w.Tiles[i].PartOf-1) {
+	if w.Tiles[i].PartOf > 0 && w.validTile(w.Tiles[i].PartOf-1) {
 		return w.Tiles[i].PartOf - 1
 	}
 	return i
 }
 
 func FootprintCells(w *World, anchor int) []int {
-	if !validTile(anchor) {
+	if !w.validTile(anchor) {
 		return nil
 	}
 	b := w.Tiles[anchor].Building
@@ -204,13 +206,13 @@ func FootprintCells(w *World, anchor int) []int {
 	if fw == 1 && fh == 1 {
 		return []int{anchor}
 	}
-	ax, ay := anchor%Size, anchor/Size
+	ax, ay := anchor%w.Size, anchor/w.Size
 	cells := make([]int, 0, fw*fh)
 	for dy := 0; dy < fh; dy++ {
 		for dx := 0; dx < fw; dx++ {
 			nx, ny := ax+dx, ay+dy
-			if nx < Size && ny < Size {
-				cells = append(cells, ny*Size+nx)
+			if nx < w.Size && ny < w.Size {
+				cells = append(cells, ny*w.Size+nx)
 			}
 		}
 	}
@@ -220,7 +222,7 @@ func FootprintCells(w *World, anchor int) []int {
 func BuildingAdjacent(w *World, anchor int) []int {
 	cells := FootprintCells(w, anchor)
 	if len(cells) == 1 {
-		return Adjacent(anchor)
+		return w.Adjacent(anchor)
 	}
 	inFoot := map[int]bool{}
 	for _, c := range cells {
@@ -229,7 +231,7 @@ func BuildingAdjacent(w *World, anchor int) []int {
 	seen := map[int]bool{}
 	out := []int{}
 	for _, c := range cells {
-		for _, j := range Adjacent(c) {
+		for _, j := range w.Adjacent(c) {
 			if !inFoot[j] && !seen[j] {
 				seen[j] = true
 				out = append(out, j)
@@ -239,12 +241,23 @@ func BuildingAdjacent(w *World, anchor int) []int {
 	return out
 }
 
-func NewWorld() *World {
+var supportedMapSizes = [...]int{DefaultMapSize, 256}
+
+func supportedMapSize(size int) bool {
+	for _, s := range supportedMapSizes {
+		if size == s {
+			return true
+		}
+	}
+	return false
+}
+func NewWorld() *World { return newWorld(DefaultMapSize) }
+func newWorld(size int) *World {
 	w := &World{
 		Version:         1,
 		UtilityVersion:  1,
-		Size:            Size,
-		Tiles:           make([]Tile, Count),
+		Size:            size,
+		Tiles:           make([]Tile, size*size),
 		Money:           50000,
 		Food:            200,
 		Goods:           80,
@@ -260,20 +273,20 @@ func NewWorld() *World {
 		Message:         "Welcome. Extend the west connection and build your first neighborhood.",
 	}
 	for i := range w.Tiles {
-		x, y := i%Size, i/Size
+		x, y := i%size, i/size
 		t := &w.Tiles[i]
 		t.Terrain = "land"
-		if float64(x) > 94+math.Sin(float64(y)/12)*5 && float64(x) < 102+math.Sin(float64(y)/12)*5 {
+		if float64(x) > 94*float64(size)/128+math.Sin(float64(y)/12)*5 && float64(x) < 102*float64(size)/128+math.Sin(float64(y)/12)*5 {
 			t.Terrain = "water"
 			t.Elevation = -1
 		}
 	}
 	for x := 0; x <= 20; x++ {
-		t := &w.Tiles[64*Size+x]
+		t := &w.Tiles[(size/2)*size+x]
 		t.Road = "road"
 		BundleRoad(t)
 	}
-	addGoodsStock(w, 64*Size, "border", w.Goods)
+	addGoodsStock(w, (size/2)*size, "border", w.Goods)
 	return w
 }
 func (w *World) Clone() *World {
@@ -326,20 +339,28 @@ func copyMap[K comparable, V any](m map[K]V) map[K]V {
 	}
 	return r
 }
-func Adjacent(i int) []int {
+func (w *World) CellCount() int       { return w.Size * w.Size }
+func (w *World) validTile(i int) bool { return i >= 0 && i < w.CellCount() }
+
+// Default-grid compatibility helper for historical fixtures and tests.
+func Adjacent(i int) []int { return (&World{Size: DefaultMapSize}).Adjacent(i) }
+
+// Adjacent requires a valid tile; command/import boundaries validate indices first.
+func (w *World) Adjacent(i int) []int {
+	size := w.Size
 	n := make([]int, 0, 4)
-	x, y := i%Size, i/Size
+	x, y := i%size, i/size
 	if x > 0 {
 		n = append(n, i-1)
 	}
-	if x < Size-1 {
+	if x < size-1 {
 		n = append(n, i+1)
 	}
 	if y > 0 {
-		n = append(n, i-Size)
+		n = append(n, i-size)
 	}
-	if y < Size-1 {
-		n = append(n, i+Size)
+	if y < size-1 {
+		n = append(n, i+size)
 	}
 	return n
 }
@@ -378,7 +399,7 @@ func success(s string) Result { return Result{true, s} }
 func failure(s string) Result { return Result{false, s} }
 func Build(w *World, x, y int, kind string, density ...int) Result {
 	def, ok := catalog.Tools[kind]
-	if !ok || kind == "inspect" || x < 0 || y < 0 || x >= Size || y >= Size {
+	if !ok || kind == "inspect" || x < 0 || y < 0 || x >= w.Size || y >= w.Size {
 		return failure("Choose a valid tile and construction tool.")
 	}
 	if def.Kind == "terrain" || def.Kind == "landscape" {
@@ -391,7 +412,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		}
 		return PaintZone(w, x, y, kind, limit)
 	}
-	idx := y*Size + x
+	idx := y*w.Size + x
 	t := &w.Tiles[idx]
 	if def.Kind == "utility" || def.Kind == "erase" {
 		level := 2
@@ -562,13 +583,13 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		}
 	default:
 		fw, fh := ToolFootprint(kind)
-		if x+fw > Size || y+fh > Size {
+		if x+fw > w.Size || y+fh > w.Size {
 			return failure("Building footprint extends beyond the map edge.")
 		}
 		baseElev := TileElevation(w.Tiles[idx])
 		for dy := 0; dy < fh; dy++ {
 			for dx := 0; dx < fw; dx++ {
-				ci := (y+dy)*Size + (x + dx)
+				ci := (y+dy)*w.Size + (x + dx)
 				ct := w.Tiles[ci]
 				if ct.Terrain == "water" {
 					return failure("Building footprint requires dry land.")
@@ -595,7 +616,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 			hasWater := false
 			for dy := 0; dy < fh && !hasWater; dy++ {
 				for dx := 0; dx < fw && !hasWater; dx++ {
-					for _, nb := range Adjacent((y+dy)*Size + (x + dx)) {
+					for _, nb := range w.Adjacent((y+dy)*w.Size + (x + dx)) {
 						if w.Tiles[nb].Terrain == "water" {
 							hasWater = true
 							break
@@ -648,7 +669,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 				if dx == 0 && dy == 0 {
 					continue
 				}
-				ci := (y+dy)*Size + (x + dx)
+				ci := (y+dy)*w.Size + (x + dx)
 				clearZone(&w.Tiles[ci])
 				w.Tiles[ci].PartOf = idx + 1
 				w.Tiles[ci].Surface = ""
@@ -746,7 +767,7 @@ func Components(w *World, predicate func(*Tile) bool) ([]int, [][]int) {
 	return componentsWithEdges(w, predicate, nil)
 }
 func componentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, int) bool) ([]int, [][]int) {
-	labels := make([]int, Count)
+	labels := make([]int, w.CellCount())
 	for i := range labels {
 		labels[i] = -1
 	}
@@ -760,22 +781,22 @@ func componentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, in
 		labels[i] = id
 		for q := 0; q < len(queue); q++ {
 			cur := queue[q]
-			x, y := cur%Size, cur/Size
+			x, y := cur%w.Size, cur/w.Size
 			if x > 0 && labels[cur-1] < 0 && predicate(&w.Tiles[cur-1]) && (edge == nil || edge(cur, cur-1)) {
 				labels[cur-1] = id
 				queue = append(queue, cur-1)
 			}
-			if x < Size-1 && labels[cur+1] < 0 && predicate(&w.Tiles[cur+1]) && (edge == nil || edge(cur, cur+1)) {
+			if x < w.Size-1 && labels[cur+1] < 0 && predicate(&w.Tiles[cur+1]) && (edge == nil || edge(cur, cur+1)) {
 				labels[cur+1] = id
 				queue = append(queue, cur+1)
 			}
-			if y > 0 && labels[cur-Size] < 0 && predicate(&w.Tiles[cur-Size]) && (edge == nil || edge(cur, cur-Size)) {
-				labels[cur-Size] = id
-				queue = append(queue, cur-Size)
+			if y > 0 && labels[cur-w.Size] < 0 && predicate(&w.Tiles[cur-w.Size]) && (edge == nil || edge(cur, cur-w.Size)) {
+				labels[cur-w.Size] = id
+				queue = append(queue, cur-w.Size)
 			}
-			if y < Size-1 && labels[cur+Size] < 0 && predicate(&w.Tiles[cur+Size]) && (edge == nil || edge(cur, cur+Size)) {
-				labels[cur+Size] = id
-				queue = append(queue, cur+Size)
+			if y < w.Size-1 && labels[cur+w.Size] < 0 && predicate(&w.Tiles[cur+w.Size]) && (edge == nil || edge(cur, cur+w.Size)) {
+				labels[cur+w.Size] = id
+				queue = append(queue, cur+w.Size)
 			}
 		}
 		groups = append(groups, queue)
@@ -796,7 +817,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		g.Cells = cells
 		g.Buildings = []int{}
 		for _, i := range cells {
-			if i%Size == 0 || i%Size == Size-1 || i < Size || i >= Size*(Size-1) {
+			if i%w.Size == 0 || i%w.Size == w.Size-1 || i < w.Size || i >= w.Size*(w.Size-1) {
 				g.External = true
 				a.External = true
 			}
@@ -905,7 +926,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 		}
 		kind := string(w.Tiles[i].Building)
 		if kind == "freightTerminal" {
-			for _, nb := range Adjacent(i) {
+			for _, nb := range w.Adjacent(i) {
 				if w.Tiles[nb].Track == "rail" {
 					st.Track = true
 					break
@@ -964,7 +985,7 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 			}
 			id := -1
 			if trackLabels != nil {
-				candidates := append([]int{i}, Adjacent(i)...)
+				candidates := append([]int{i}, w.Adjacent(i)...)
 				for _, j := range candidates {
 					if w.Tiles[j].Track == Key(mode) {
 						id = trackLabels[j]

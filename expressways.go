@@ -43,7 +43,7 @@ func AnalyzeHighways(w *World) *HighwayAnalysis {
 	highway, local := map[int]bool{}, map[int]bool{}
 	for id, cells := range rampGroups {
 		for _, i := range cells {
-			for _, nb := range Adjacent(i) {
+			for _, nb := range w.Adjacent(i) {
 				if w.Tiles[nb].Road == "highway" {
 					highway[id] = true
 				}
@@ -60,9 +60,9 @@ func AnalyzeHighways(w *World) *HighwayAnalysis {
 		}
 		var links uint8
 		// Stable NESW bits are also used by the renderer; no client road graph.
-		for d, delta := range []int{-Size, 1, Size, -1} {
+		for d, delta := range []int{-w.Size, 1, w.Size, -1} {
 			nb := i + delta
-			if !validTile(nb) || (d == 1 && i%Size == Size-1) || (d == 3 && i%Size == 0) {
+			if !w.validTile(nb) || (d == 1 && i%w.Size == w.Size-1) || (d == 3 && i%w.Size == 0) {
 				continue
 			}
 			if RoadConnection(t, w.Tiles[nb]) {

@@ -75,10 +75,13 @@ func departureCause(s *Status, w *World) string {
 	}
 }
 func validMigration(r *MigrationReport) bool {
+	return validMigrationInGrid(&World{Size: DefaultMapSize}, r)
+}
+func validMigrationInGrid(w *World, r *MigrationReport) bool {
 	if r == nil {
 		return true
 	}
-	if r.Before < 0 || r.After < 0 || r.Arrived < 0 || r.Departed < 0 || r.Displaced < 0 || r.After != r.Before+r.Arrived-r.Departed-r.Displaced || r.Causes == nil || r.Homes == nil || len(r.Homes) > Count {
+	if r.Before < 0 || r.After < 0 || r.Arrived < 0 || r.Departed < 0 || r.Displaced < 0 || r.After != r.Before+r.Arrived-r.Departed-r.Displaced || r.Causes == nil || r.Homes == nil || len(r.Homes) > w.CellCount() {
 		return false
 	}
 	a, d, f, causes := 0, 0, 0, 0
@@ -89,7 +92,7 @@ func validMigration(r *MigrationReport) bool {
 		causes += n
 	}
 	for i, h := range r.Homes {
-		if !validTile(i) || h == nil || h.Arrived < 0 || h.Departed < 0 || h.Displaced < 0 || h.Causes == nil {
+		if !w.validTile(i) || h == nil || h.Arrived < 0 || h.Departed < 0 || h.Displaced < 0 || h.Causes == nil {
 			return false
 		}
 		a += h.Arrived

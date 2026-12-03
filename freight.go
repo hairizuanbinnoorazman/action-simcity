@@ -75,7 +75,7 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 	members := map[int]int{}
 	for _, t := range out.Terminals {
 		if a.Status[t.Tile].Active {
-			for _, nb := range Adjacent(t.Tile) {
+			for _, nb := range w.Adjacent(t.Tile) {
 				if w.Tiles[nb].Track == "rail" {
 					components[t.Tile] = labels[nb]
 					members[labels[nb]]++
@@ -112,7 +112,7 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 // Assign factories and shops to their nearest supplied terminal over actual roads.
 // Sorted terminal seeds make equal-distance choices deterministic.
 func freightCatchments(w *World, a *Analysis) map[int]int {
-	owner, distance := make([]int, Count), make([]int, Count)
+	owner, distance := make([]int, w.CellCount()), make([]int, w.CellCount())
 	for i := range owner {
 		owner[i] = -1
 	}
@@ -122,7 +122,7 @@ func freightCatchments(w *World, a *Analysis) map[int]int {
 		if w.Tiles[i].Building != "freightTerminal" || st == nil || !st.Active {
 			continue
 		}
-		for _, road := range Adjacent(i) {
+		for _, road := range w.Adjacent(i) {
 			if Front(w.Tiles[road].Road) && owner[road] < 0 {
 				owner[road] = i
 				queue = append(queue, road)
@@ -131,7 +131,7 @@ func freightCatchments(w *World, a *Analysis) map[int]int {
 	}
 	for q := 0; q < len(queue); q++ {
 		cur := queue[q]
-		for _, nb := range Adjacent(cur) {
+		for _, nb := range w.Adjacent(cur) {
 			if owner[nb] < 0 && RoadConnection(w.Tiles[cur], w.Tiles[nb]) {
 				owner[nb] = owner[cur]
 				distance[nb] = distance[cur] + 1
@@ -145,7 +145,7 @@ func freightCatchments(w *World, a *Analysis) map[int]int {
 		if st == nil || !st.Active || (w.Tiles[i].Building != "shop" && w.Tiles[i].Building != "factory") {
 			continue
 		}
-		best, dist := -1, Count+1
+		best, dist := -1, w.CellCount()+1
 		for _, road := range BuildingAdjacent(w, i) {
 			if Front(w.Tiles[road].Road) && owner[road] >= 0 && distance[road] < dist {
 				best, dist = owner[road], distance[road]
@@ -345,25 +345,25 @@ func validateFreight(w *World) error {
 		return nil
 	}
 	f := w.Freight
-	if f.NextID < 1 || len(f.Orders) > Count*4 {
+	if f.NextID < 1 || len(f.Orders) > w.CellCount()*4 {
 		return fmt.Errorf("invalid freight state")
 	}
 	seen := map[int]bool{}
 	reserved := map[int]float64{}
 	for _, o := range f.Orders {
-		if o.ID < 1 || o.ID >= f.NextID || seen[o.ID] || !validTile(o.From) || !validTile(o.To) || o.From == o.To || w.Tiles[o.To].Building != "freightTerminal" || !finite(o.Amount) || o.Amount <= 0 || o.Amount > freightThroughput || len(o.Path) < 2 || len(o.Path) > Count || o.Remaining < 0 || o.Remaining > len(o.Path) {
+		if o.ID < 1 || o.ID >= f.NextID || seen[o.ID] || !w.validTile(o.From) || !w.validTile(o.To) || o.From == o.To || w.Tiles[o.To].Building != "freightTerminal" || !finite(o.Amount) || o.Amount <= 0 || o.Amount > freightThroughput || len(o.Path) < 2 || len(o.Path) > w.CellCount() || o.Remaining < 0 || o.Remaining > len(o.Path) {
 			return fmt.Errorf("invalid freight order")
 		}
 		seen[o.ID] = true
 		for j, cell := range o.Path {
-			if !validTile(cell) {
+			if !w.validTile(cell) {
 				return fmt.Errorf("invalid freight path")
 			}
-			if j > 0 && absInt(cell%Size-o.Path[j-1]%Size)+absInt(cell/Size-o.Path[j-1]/Size) != 1 {
+			if j > 0 && absInt(cell%w.Size-o.Path[j-1]%w.Size)+absInt(cell/w.Size-o.Path[j-1]/w.Size) != 1 {
 				return fmt.Errorf("discontinuous freight path")
 			}
 		}
-		if absInt(o.From%Size-o.Path[0]%Size)+absInt(o.From/Size-o.Path[0]/Size) != 1 || absInt(o.To%Size-o.Path[len(o.Path)-1]%Size)+absInt(o.To/Size-o.Path[len(o.Path)-1]/Size) != 1 {
+		if absInt(o.From%w.Size-o.Path[0]%w.Size)+absInt(o.From/w.Size-o.Path[0]/w.Size) != 1 || absInt(o.To%w.Size-o.Path[len(o.Path)-1]%w.Size)+absInt(o.To/w.Size-o.Path[len(o.Path)-1]/w.Size) != 1 {
 			return fmt.Errorf("invalid freight endpoints")
 		}
 		reserved[o.To] += o.Amount

@@ -190,7 +190,7 @@ func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *Traf
 			r.Cells[i] = cell
 		}
 	}
-	for i := 0; i < Count; i++ {
+	for i := 0; i < w.CellCount(); i++ {
 		cell, ok := r.Cells[i]
 		if !ok {
 			continue
@@ -264,7 +264,7 @@ func AnalyzeTraffic(w *World) *TrafficAnalysis {
 			out.PendingCancelled = out.PendingCancelled.add(c)
 		}
 	}
-	for i := 0; i < Count; i++ {
+	for i := 0; i < w.CellCount(); i++ {
 		if !cells[i] || !IsRoad(w.Tiles[i].Road) {
 			continue
 		}
@@ -312,16 +312,16 @@ func sameTrafficLoad(a, b TrafficLoad) bool {
 }
 func validateTraffic(w *World) error {
 	if s := w.Traffic; s != nil {
-		if len(s.Queues) > Count || len(s.Cancelled) > Count {
+		if len(s.Queues) > w.CellCount() || len(s.Cancelled) > w.CellCount() {
 			return fmt.Errorf("invalid traffic state size")
 		}
 		for i, q := range s.Queues {
-			if !validTile(i) || !IsRoad(w.Tiles[i].Road) || !validTrafficLoad(q.Load) || q.Load.units() <= 0 || q.Since < 1 || q.Since > w.Month {
+			if !w.validTile(i) || !IsRoad(w.Tiles[i].Road) || !validTrafficLoad(q.Load) || q.Load.units() <= 0 || q.Since < 1 || q.Since > w.Month {
 				return fmt.Errorf("invalid traffic backlog")
 			}
 		}
 		for i, v := range s.Cancelled {
-			if !validTile(i) || !validTrafficLoad(v) || v.units() <= 0 {
+			if !w.validTile(i) || !validTrafficLoad(v) || v.units() <= 0 {
 				return fmt.Errorf("invalid cancelled road demand")
 			}
 		}
@@ -330,7 +330,7 @@ func validateTraffic(w *World) error {
 	if r == nil {
 		return nil
 	}
-	if len(r.Cells) > Count {
+	if len(r.Cells) > w.CellCount() {
 		return fmt.Errorf("invalid traffic report size")
 	}
 	if w.Traffic == nil && r.After.units() > 1e-6 {
@@ -355,7 +355,7 @@ func validateTraffic(w *World) error {
 	}
 	sums := TrafficReport{}
 	for i, c := range r.Cells {
-		if !validTile(i) || !validTrafficLoad(c.Before) || !validTrafficLoad(c.Arrived) || !validTrafficLoad(c.Served) || !validTrafficLoad(c.After) || !validTrafficLoad(c.Cancelled) || !finite(c.Capacity) || !finite(c.Reserved) || c.Capacity < 0 || c.Capacity > 10000 || c.Reserved < 0 || c.Reserved > 10000 || !sameTrafficLoad(c.Before.add(c.Arrived), c.Served.add(c.After).add(c.Cancelled)) {
+		if !w.validTile(i) || !validTrafficLoad(c.Before) || !validTrafficLoad(c.Arrived) || !validTrafficLoad(c.Served) || !validTrafficLoad(c.After) || !validTrafficLoad(c.Cancelled) || !finite(c.Capacity) || !finite(c.Reserved) || c.Capacity < 0 || c.Capacity > 10000 || c.Reserved < 0 || c.Reserved > 10000 || !sameTrafficLoad(c.Before.add(c.Arrived), c.Served.add(c.After).add(c.Cancelled)) {
 			return fmt.Errorf("invalid traffic conservation ledger")
 		}
 		if c.Served.units() > c.Capacity+c.Reserved+1e-6 || c.Served.Cars+3*c.Served.Freight > c.Capacity+1e-6 {

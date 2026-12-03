@@ -651,6 +651,8 @@
       "lab"
     ],
     "Utilities": [
+      "power",
+      "water",
       "cable",
       "pipe",
       "sewer",

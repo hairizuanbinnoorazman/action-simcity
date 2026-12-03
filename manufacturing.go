@@ -78,13 +78,13 @@ func AnalyzeFactories(w *World, a *Analysis) map[int]FactoryStorage {
 	}
 	return result
 }
-func validateFactoryProduction(production map[int]FactoryProduction) error {
-	if len(production) > Count {
+func validateFactoryProduction(w *World, production map[int]FactoryProduction) error {
+	if len(production) > w.CellCount() {
 		return fmt.Errorf("too many factory production records")
 	}
 	for i, p := range production {
 		level := p.Capacity / 60
-		if !validTile(i) || !nonnegative(p.Before, p.Capacity, p.Potential, p.Produced, p.Blocked) || p.Before > 1e12 || level < 1 || level > 3 || level != math.Floor(level) || (p.Potential != 10*level && p.Potential != 14*level) || math.Abs(p.Potential-p.Produced-p.Blocked) > 1e-7 || math.Abs(p.Produced-math.Min(p.Potential, math.Max(0, p.Capacity-p.Before))) > 1e-7 {
+		if !w.validTile(i) || !nonnegative(p.Before, p.Capacity, p.Potential, p.Produced, p.Blocked) || p.Before > 1e12 || level < 1 || level > 3 || level != math.Floor(level) || (p.Potential != 10*level && p.Potential != 14*level) || math.Abs(p.Potential-p.Produced-p.Blocked) > 1e-7 || math.Abs(p.Produced-math.Min(p.Potential, math.Max(0, p.Capacity-p.Before))) > 1e-7 {
 			return fmt.Errorf("invalid factory production record")
 		}
 	}

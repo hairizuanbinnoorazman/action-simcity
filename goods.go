@@ -98,12 +98,12 @@ func consumeGoods(w *World, amount float64) {
 	compactGoodsStocks(w)
 }
 func goodsSourceOpen(w *World, a *Analysis, lot GoodsStock) bool {
-	if !validTile(lot.Origin) {
+	if !w.validTile(lot.Origin) {
 		return false
 	}
 	if lot.Kind == "border" {
 		i := lot.Origin
-		return (i%Size == 0 || i%Size == Size-1 || i/Size == 0 || i/Size == Size-1) && IsRoad(w.Tiles[i].Road)
+		return (i%w.Size == 0 || i%w.Size == w.Size-1 || i/w.Size == 0 || i/w.Size == w.Size-1) && IsRoad(w.Tiles[i].Road)
 	}
 	st := a.Status[lot.Origin]
 	return w.Tiles[lot.Origin].Building == Key(lot.Kind) && st != nil && st.Active
@@ -183,7 +183,7 @@ type goodsRouter struct {
 }
 
 func newGoodsRouter(w *World) *goodsRouter {
-	return &goodsRouter{w: w, dist: make([]float64, Count), prev: make([]int, Count), targets: make([]bool, Count), originsOnRoad: make([]int, Count), frontages: map[int][]int{}}
+	return &goodsRouter{w: w, dist: make([]float64, w.CellCount()), prev: make([]int, w.CellCount()), targets: make([]bool, w.CellCount()), originsOnRoad: make([]int, w.CellCount()), frontages: map[int][]int{}}
 }
 func goodsEntrances(w *World, at int) []int {
 	if IsRoad(w.Tiles[at].Road) && w.Tiles[at].Building == "" {
@@ -217,7 +217,7 @@ func lorryStep(t Tile) float64 {
 // router so road upgrades, crossings and queue changes are always re-read.
 func (r *goodsRouter) stepCost(i int) float64 {
 	if r.costs == nil {
-		r.costs = make([]float64, Count)
+		r.costs = make([]float64, r.w.CellCount())
 		r.costsCar = r.car
 	} else if r.costsCar != r.car {
 		clear(r.costs)
@@ -295,7 +295,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 			reverseInts(path)
 			return path, cur.cost
 		}
-		for _, nb := range Adjacent(cur.node) {
+		for _, nb := range r.w.Adjacent(cur.node) {
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}
@@ -310,12 +310,12 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	return nil, 0
 }
 func validateGoodsStocks(w *World) error {
-	if len(w.GoodsStocks) > Count {
+	if len(w.GoodsStocks) > w.CellCount() {
 		return fmt.Errorf("too many goods origins")
 	}
 	seen := map[int]bool{}
 	for _, s := range w.GoodsStocks {
-		if !validTile(s.Origin) || !finite(s.Amount) || s.Amount <= 0 || seen[s.Origin] {
+		if !w.validTile(s.Origin) || !finite(s.Amount) || s.Amount <= 0 || seen[s.Origin] {
 			return fmt.Errorf("invalid goods stock")
 		}
 		seen[s.Origin] = true
@@ -326,7 +326,7 @@ func validateGoodsStocks(w *World) error {
 			}
 		case "border":
 			i := s.Origin
-			if i%Size != 0 && i%Size != Size-1 && i/Size != 0 && i/Size != Size-1 {
+			if i%w.Size != 0 && i%w.Size != w.Size-1 && i/w.Size != 0 && i/w.Size != w.Size-1 {
 				return fmt.Errorf("goods border origin is not on map edge")
 			}
 			// A demolished border keeps its stranded stock until rebuilt; no route is fabricated.
@@ -340,11 +340,11 @@ func validateGoodsStocks(w *World) error {
 	return nil
 }
 
-func validateGoodsReport(r *GoodsReport) error {
+func validateGoodsReport(w *World, r *GoodsReport) error {
 	if r == nil {
 		return nil
 	}
-	if err := validateFactoryProduction(r.Factories); err != nil {
+	if err := validateFactoryProduction(w, r.Factories); err != nil {
 		return err
 	}
 	for _, v := range []float64{r.Delivered, r.UnlocatedUsed, r.Imported, r.Unmet} {
@@ -352,16 +352,16 @@ func validateGoodsReport(r *GoodsReport) error {
 			return fmt.Errorf("invalid goods report total")
 		}
 	}
-	if len(r.Movements) > 120 || len(r.RoadPasses) > Count || len(r.Unsupplied) > 120 {
+	if len(r.Movements) > 120 || len(r.RoadPasses) > w.CellCount() || len(r.Unsupplied) > 120 {
 		return fmt.Errorf("invalid goods report size")
 	}
 	for cell, n := range r.RoadPasses {
-		if !validTile(cell) || !finite(n) || n < 0 || n > 1e12 {
+		if !w.validTile(cell) || !finite(n) || n < 0 || n > 1e12 {
 			return fmt.Errorf("invalid road freight passes")
 		}
 	}
 	for _, m := range r.Movements {
-		if !validTile(m.From) || !validTile(m.To) || !finite(m.Amount) || m.Amount <= 0 || !finite(m.Minutes) || m.Minutes < 0 || len(m.Path) == 0 || len(m.Path) > Count {
+		if !w.validTile(m.From) || !w.validTile(m.To) || !finite(m.Amount) || m.Amount <= 0 || !finite(m.Minutes) || m.Minutes < 0 || len(m.Path) == 0 || len(m.Path) > w.CellCount() {
 			return fmt.Errorf("invalid goods movement")
 		}
 		switch m.Purpose {
@@ -370,17 +370,17 @@ func validateGoodsReport(r *GoodsReport) error {
 			return fmt.Errorf("invalid goods movement purpose")
 		}
 		for j, cell := range m.Path {
-			if !validTile(cell) || (j > 0 && absInt(cell%Size-m.Path[j-1]%Size)+absInt(cell/Size-m.Path[j-1]/Size) != 1) {
+			if !w.validTile(cell) || (j > 0 && absInt(cell%w.Size-m.Path[j-1]%w.Size)+absInt(cell/w.Size-m.Path[j-1]/w.Size) != 1) {
 				return fmt.Errorf("invalid goods road path")
 			}
 		}
 	}
-	if len(r.UnlocatedPurchases) > Count || len(r.UnmetBySite) > Count || len(r.ImportsByGateway) > Count {
+	if len(r.UnlocatedPurchases) > w.CellCount() || len(r.UnmetBySite) > w.CellCount() || len(r.ImportsByGateway) > w.CellCount() {
 		return fmt.Errorf("invalid unlocated purchase count")
 	}
 	imported := 0.0
 	for i, n := range r.ImportsByGateway {
-		if !validTile(i) || !finite(n) || n <= 0 || n > 48 {
+		if !w.validTile(i) || !finite(n) || n <= 0 || n > 48 {
 			return fmt.Errorf("invalid gateway imports")
 		}
 		imported += n
@@ -389,17 +389,17 @@ func validateGoodsReport(r *GoodsReport) error {
 		return fmt.Errorf("gateway imports do not reconcile")
 	}
 	for i, n := range r.UnmetBySite {
-		if !validTile(i) || !finite(n) || n < 0 || n > 1e12 {
+		if !w.validTile(i) || !finite(n) || n < 0 || n > 1e12 {
 			return fmt.Errorf("invalid unmet goods demand")
 		}
 	}
 	for i, n := range r.UnlocatedPurchases {
-		if !validTile(i) || !finite(n) || n < 0 || n > 1e12 {
+		if !w.validTile(i) || !finite(n) || n < 0 || n > 1e12 {
 			return fmt.Errorf("invalid unlocated purchase")
 		}
 	}
 	for _, u := range r.Unsupplied {
-		if !validTile(u.To) || !finite(u.Amount) || u.Amount <= 0 || (u.Purpose != "shop" && u.Purpose != "mall") {
+		if !w.validTile(u.To) || !finite(u.Amount) || u.Amount <= 0 || (u.Purpose != "shop" && u.Purpose != "mall") {
 			return fmt.Errorf("invalid unserved goods demand")
 		}
 	}
@@ -464,7 +464,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			}
 			return origin, path, cur.cost
 		}
-		for _, nb := range Adjacent(cur.node) {
+		for _, nb := range r.w.Adjacent(cur.node) {
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
 				continue
 			}

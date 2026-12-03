@@ -96,7 +96,7 @@ func LoadWorld(data []byte) (*World, error) {
 }
 func ValidateWorld(w *World) error {
 	bad := func(s string) error { return fmt.Errorf("invalid save: %s", s) }
-	if w.Version != 1 || w.Size != Size || len(w.Tiles) != Count {
+	if w.Version != 1 || !supportedMapSize(w.Size) || len(w.Tiles) != w.CellCount() {
 		return bad("unsupported map/version")
 	}
 	if w.UtilityVersion != 0 && w.UtilityVersion != 1 {
@@ -153,8 +153,8 @@ func ValidateWorld(w *World) error {
 			}
 			fw, fh := ToolFootprint(string(t.Building))
 			if fw > 1 || fh > 1 {
-				ax, ay := i%Size, i/Size
-				if ax+fw > Size || ay+fh > Size {
+				ax, ay := i%w.Size, i/w.Size
+				if ax+fw > w.Size || ay+fh > w.Size {
 					return bad("building footprint out of bounds")
 				}
 				baseElev := TileElevation(*t)
@@ -163,7 +163,7 @@ func ValidateWorld(w *World) error {
 						if dx == 0 && dy == 0 {
 							continue
 						}
-						ci := (ay+dy)*Size + (ax + dx)
+						ci := (ay+dy)*w.Size + (ax + dx)
 						if expectedParts[ci] != 0 {
 							return bad("overlapping multi-cell building")
 						}
@@ -235,7 +235,7 @@ func ValidateWorld(w *World) error {
 			return fmt.Errorf("factory production does not reconcile")
 		}
 	}
-	if err := validateGoodsReport(w.Last.Goods); err != nil {
+	if err := validateGoodsReport(w, w.Last.Goods); err != nil {
 		return err
 	}
 	if err := validateGoodsImports(w); err != nil {
@@ -300,7 +300,7 @@ func ValidateWorld(w *World) error {
 		}
 	}
 	for _, ev := range w.ScheduledEvents {
-		if !validScheduledEvent(ev) {
+		if !validScheduledEvent(w, ev) {
 			return bad("scheduled event")
 		}
 	}
@@ -344,7 +344,7 @@ func ValidateWorld(w *World) error {
 		}
 	}
 	for _, i := range w.Incidents {
-		if !validIncident(i) {
+		if !validIncident(w, i) {
 			return bad("incident")
 		}
 	}
@@ -362,15 +362,15 @@ func ValidateWorld(w *World) error {
 	}
 	return nil
 }
-func validScheduledEvent(ev ScheduledEvent) bool {
-	if !validTile(ev.VenueTile) || (ev.VenueType != "expo" && ev.VenueType != "concert") || ev.Month < 0 || !nonnegative(ev.BookingCost, ev.Revenue) || ev.Attendees < 0 || len(ev.Title) > 120 {
+func validScheduledEvent(w *World, ev ScheduledEvent) bool {
+	if !w.validTile(ev.VenueTile) || (ev.VenueType != "expo" && ev.VenueType != "concert") || ev.Month < 0 || !nonnegative(ev.BookingCost, ev.Revenue) || ev.Attendees < 0 || len(ev.Title) > 120 {
 		return false
 	}
 	return ev.Status == "scheduled" || ev.Status == "completed" || ev.Status == "cancelled"
 }
 func validTile(i int) bool { return i >= 0 && i < Count }
-func validIncident(i Incident) bool {
-	if !validTile(i.I) || i.Month < 0 || !finite(i.Loss) || i.Loss < 0 {
+func validIncident(w *World, i Incident) bool {
+	if !w.validTile(i.I) || i.Month < 0 || !finite(i.Loss) || i.Loss < 0 {
 		return false
 	}
 	if i.Type == "crime" {
@@ -386,11 +386,11 @@ func nonnegative(values ...float64) bool {
 	}
 	return true
 }
-func validPollutionMetric(m PollutionMetric) bool {
+func validPollutionMetric(w *World, m PollutionMetric) bool {
 	if !nonnegative(m.CityAverage, m.WorstHotspot, float64(m.AffectedResidents)) || m.CityAverage > 100 || m.WorstHotspot > 100 {
 		return false
 	}
-	if m.WorstTile != -1 && !validTile(m.WorstTile) {
+	if m.WorstTile != -1 && !w.validTile(m.WorstTile) {
 		return false
 	}
 	if len(m.Sources) > 40 {
@@ -406,7 +406,7 @@ func validPollutionMetric(m PollutionMetric) bool {
 func validateReports(w *World) error {
 	bad := errors.New("invalid report data")
 	l := w.Last
-	if !validMigration(l.Migration) {
+	if !validMigrationInGrid(w, l.Migration) {
 		return bad
 	}
 	if !finite(l.Income) || !finite(l.Expense) || !finite(l.FoodDelta) || !finite(l.GoodsDelta) || !nonnegative(l.FoodProduction, l.FoodConsumption, l.GoodsProduction, l.GoodsConsumption) {
@@ -416,7 +416,7 @@ func validateReports(w *World) error {
 		if r.JobPositions != nil && *r.JobPositions < 0 {
 			return bad
 		}
-		if !nonnegative(float64(r.Requested), float64(r.Served), float64(r.Unserved), float64(r.Walk), float64(r.Bike), float64(r.Car), float64(r.Transit), r.Fares, r.OperatingCost, r.MeanMinutes) || len(r.Journeys) > 120 || len(r.Lines) > Count {
+		if !nonnegative(float64(r.Requested), float64(r.Served), float64(r.Unserved), float64(r.Walk), float64(r.Bike), float64(r.Car), float64(r.Transit), r.Fares, r.OperatingCost, r.MeanMinutes) || len(r.Journeys) > 120 || len(r.Lines) > w.CellCount() {
 			return bad
 		}
 		for _, line := range r.Lines {
@@ -425,11 +425,11 @@ func validateReports(w *World) error {
 			}
 		}
 		for _, j := range r.Journeys {
-			if !validTile(j.Home) || j.Workers < 0 || !finite(j.Minutes) || j.Minutes < -1e-7 || j.Path == nil || j.Lines == nil || len(j.Path) > 2048 || (j.Mode != "walk" && j.Mode != "bike" && j.Mode != "car" && j.Mode != "transit") {
+			if !w.validTile(j.Home) || j.Workers < 0 || !finite(j.Minutes) || j.Minutes < -1e-7 || j.Path == nil || j.Lines == nil || len(j.Path) > 2048 || (j.Mode != "walk" && j.Mode != "bike" && j.Mode != "car" && j.Mode != "transit") {
 				return bad
 			}
 			for _, i := range j.Path {
-				if !validTile(i) {
+				if !w.validTile(i) {
 					return bad
 				}
 			}
@@ -440,7 +440,7 @@ func validateReports(w *World) error {
 			}
 		}
 		for c, n := range r.WorkersByComponent {
-			if c < 0 || c >= Count || n < 0 {
+			if c < 0 || c >= w.CellCount() || n < 0 {
 				return bad
 			}
 		}
@@ -460,31 +460,31 @@ func validateReports(w *World) error {
 		}
 	}
 	if r := l.Civic; r != nil {
-		if !nonnegative(float64(r.Children), float64(r.Enrolled), r.MeanEducation, r.PoliceCovered, r.FireCovered, r.CrimeLoss, float64(r.Displaced)) || len(r.Coverage) > Count || len(r.Facilities) > Count || len(r.Dispatches) > Count || len(r.Incidents) > Count {
+		if !nonnegative(float64(r.Children), float64(r.Enrolled), r.MeanEducation, r.PoliceCovered, r.FireCovered, r.CrimeLoss, float64(r.Displaced)) || len(r.Coverage) > w.CellCount() || len(r.Facilities) > w.CellCount() || len(r.Dispatches) > w.CellCount() || len(r.Incidents) > w.CellCount() {
 			return bad
 		}
 		for i, c := range r.Coverage {
-			if !validTile(i) || c == nil || !nonnegative(float64(c.Children), float64(c.Students), c.Police, c.Fire) {
+			if !w.validTile(i) || c == nil || !nonnegative(float64(c.Children), float64(c.Students), c.Police, c.Fire) {
 				return bad
 			}
 		}
 		for _, f := range r.Facilities {
-			if _, ok := civicTypes[f.Type]; !ok || !validTile(f.I) || !nonnegative(f.Staffing, float64(f.StaffRequired), f.Staffed, float64(f.Capacity), float64(f.Load), float64(f.Vehicles)) {
+			if _, ok := civicTypes[f.Type]; !ok || !w.validTile(f.I) || !nonnegative(f.Staffing, float64(f.StaffRequired), f.Staffed, float64(f.Capacity), float64(f.Load), float64(f.Vehicles)) {
 				return bad
 			}
 		}
 		for _, d := range r.Dispatches {
-			if (d.Type != "police" && d.Type != "fire") || !validTile(d.From) || !validTile(d.To) || d.Path == nil || len(d.Path) > 25 {
+			if (d.Type != "police" && d.Type != "fire") || !w.validTile(d.From) || !w.validTile(d.To) || d.Path == nil || len(d.Path) > 25 {
 				return bad
 			}
 			for _, i := range d.Path {
-				if !validTile(i) {
+				if !w.validTile(i) {
 					return bad
 				}
 			}
 		}
 		for _, i := range r.Incidents {
-			if !validIncident(i) {
+			if !validIncident(w, i) {
 				return bad
 			}
 		}
@@ -502,7 +502,7 @@ func validateReports(w *World) error {
 		}
 	}
 	if r := l.Pollution; r != nil {
-		if !validPollutionMetric(r.Air) || !validPollutionMetric(r.Water) || !validPollutionMetric(r.Soil) || !validPollutionMetric(r.Noise) || !nonnegative(r.Carbon.MonthlyEmissions, r.Carbon.PerCapita) || len(r.Carbon.Sources) > 40 || len(r.Label) > 160 {
+		if !validPollutionMetric(w, r.Air) || !validPollutionMetric(w, r.Water) || !validPollutionMetric(w, r.Soil) || !validPollutionMetric(w, r.Noise) || !nonnegative(r.Carbon.MonthlyEmissions, r.Carbon.PerCapita) || len(r.Carbon.Sources) > 40 || len(r.Label) > 160 {
 			return bad
 		}
 		for k, v := range r.Carbon.Sources {
@@ -527,7 +527,7 @@ func validateReports(w *World) error {
 		}
 		if r.ActiveEvent != nil {
 			ev := r.ActiveEvent
-			if (ev.Location != -1 && !validTile(ev.Location)) || ev.Participants < 0 || !nonnegative(ev.DamageCost) || len(ev.Demand) > 120 || len(ev.Causes) > 10 {
+			if (ev.Location != -1 && !w.validTile(ev.Location)) || ev.Participants < 0 || !nonnegative(ev.DamageCost) || len(ev.Demand) > 120 || len(ev.Causes) > 10 {
 				return bad
 			}
 		}
@@ -543,7 +543,7 @@ func validateReports(w *World) error {
 			return bad
 		}
 		for _, ev := range r.CompletedEvents {
-			if !validScheduledEvent(ev) {
+			if !validScheduledEvent(w, ev) {
 				return bad
 			}
 		}

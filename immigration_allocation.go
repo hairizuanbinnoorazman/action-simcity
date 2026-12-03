@@ -188,7 +188,7 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 			}
 			continue
 		}
-		if len(queue) >= Count {
+		if len(queue) >= w.CellCount() {
 			h.Reason = "Arrival booking queue full"
 			continue
 		}
@@ -321,12 +321,12 @@ func validateImmigration(w *World) error {
 	total, outside, waiting := 0, 0, 0
 	pendingHomes := map[int]int{}
 	if w.Immigration != nil {
-		if len(w.Immigration.Queue) > Count {
+		if len(w.Immigration.Queue) > w.CellCount() {
 			return bad
 		}
 		for _, q := range w.Immigration.Queue {
 			_, processing := passengerSchedule(q.Kind, 2)
-			if !validTile(q.Gateway) || !validTile(q.Home) || processing == 0 || q.Created < 1 || q.Created > w.Month || q.Outside < 0 || q.Waiting < 0 || q.Outside+q.Waiting < 1 || q.Outside+q.Waiting > 4 {
+			if !w.validTile(q.Gateway) || !w.validTile(q.Home) || processing == 0 || q.Created < 1 || q.Created > w.Month || q.Outside < 0 || q.Waiting < 0 || q.Outside+q.Waiting < 1 || q.Outside+q.Waiting > 4 {
 				return bad
 			}
 			pendingHomes[q.Home] += q.Outside + q.Waiting
@@ -346,14 +346,14 @@ func validateImmigration(w *World) error {
 		return nil
 	}
 	for _, n := range []int{r.Before, r.BeforeOutside, r.BeforeWaiting, r.Booked, r.Boarded, r.Settled, r.Cancelled, r.CancelledOutside, r.CancelledWaiting, r.After, r.Outside, r.Waiting} {
-		if n < 0 || n > Count*4 {
+		if n < 0 || n > w.CellCount()*4 {
 			return bad
 		}
 	}
 	if r.Before != r.BeforeOutside+r.BeforeWaiting || r.After != r.Outside+r.Waiting || r.Before+r.Booked != r.Settled+r.Cancelled+r.After || r.Cancelled != r.CancelledOutside+r.CancelledWaiting || r.BeforeOutside+r.Booked != r.Boarded+r.CancelledOutside+r.Outside || r.BeforeWaiting+r.Boarded != r.Settled+r.CancelledWaiting+r.Waiting || r.After != total || r.Outside != outside || r.Waiting != waiting || w.Last.Migration == nil || r.Settled != w.Last.Migration.Arrived {
 		return bad
 	}
-	if len(r.Journeys) > 120 || len(r.Gateways) > Count || len(r.Homes) > Count || len(r.RoadPasses) > Count || r.Homes == nil || r.Cancellations == nil {
+	if len(r.Journeys) > 120 || len(r.Gateways) > w.CellCount() || len(r.Homes) > w.CellCount() || len(r.RoadPasses) > w.CellCount() || r.Homes == nil || r.Cancellations == nil {
 		return bad
 	}
 	cancelled := 0
@@ -368,7 +368,7 @@ func validateImmigration(w *World) error {
 	}
 	settled, queued := 0, 0
 	for i, h := range r.Homes {
-		if !validTile(i) || h == nil || h.Requested < 0 || h.Requested > 4 || h.Settled < 0 || h.Settled > h.Requested || h.Waiting < 0 || h.Waiting > 4 || len(h.Reason) > 200 || (h.Service != "" && !linePattern.MatchString(h.Service)) {
+		if !w.validTile(i) || h == nil || h.Requested < 0 || h.Requested > 4 || h.Settled < 0 || h.Settled > h.Requested || h.Waiting < 0 || h.Waiting > 4 || len(h.Reason) > 200 || (h.Service != "" && !linePattern.MatchString(h.Service)) {
 			return bad
 		}
 		settled += h.Settled
@@ -381,7 +381,7 @@ func validateImmigration(w *World) error {
 	seenGateways := map[int]bool{}
 	for _, g := range r.Gateways {
 		seats, p := passengerSchedule(g.Kind, w.Month)
-		if !validTile(g.Anchor) || seenGateways[g.Anchor] || p == 0 || g.ArrivalCapacity < 0 || g.ArrivalCapacity > seats || g.ProcessingCapacity < 0 || g.ProcessingCapacity > p || g.Boarded < 0 || g.Settled < 0 || g.Waiting < 0 || g.Waiting > Count*4 || g.Boarded > g.ArrivalCapacity || g.Settled > g.ProcessingCapacity || len(g.Reason) > 200 {
+		if !w.validTile(g.Anchor) || seenGateways[g.Anchor] || p == 0 || g.ArrivalCapacity < 0 || g.ArrivalCapacity > seats || g.ProcessingCapacity < 0 || g.ProcessingCapacity > p || g.Boarded < 0 || g.Settled < 0 || g.Waiting < 0 || g.Waiting > w.CellCount()*4 || g.Boarded > g.ArrivalCapacity || g.Settled > g.ProcessingCapacity || len(g.Reason) > 200 {
 			return bad
 		}
 		seenGateways[g.Anchor] = true
@@ -392,7 +392,7 @@ func validateImmigration(w *World) error {
 	if gs != r.Settled || gb != r.Boarded || gw != r.After {
 		return bad
 	}
-	if r.TransitSettled < 0 || r.TransitSettled > r.Settled || !finite(r.TransitFares) || r.TransitFares < 0 || len(r.TransitBoardings) > Count {
+	if r.TransitSettled < 0 || r.TransitSettled > r.Settled || !finite(r.TransitFares) || r.TransitFares < 0 || len(r.TransitBoardings) > w.CellCount() {
 		return bad
 	}
 	actualSeats := map[string]int{}
@@ -408,7 +408,7 @@ func validateImmigration(w *World) error {
 	}
 	totalBoardings := 0
 	for id, n := range r.TransitBoardings {
-		if !linePattern.MatchString(id) || n < 1 || n > Count*4 || actualSeats[id] != n {
+		if !linePattern.MatchString(id) || n < 1 || n > w.CellCount()*4 || actualSeats[id] != n {
 			return bad
 		}
 		totalBoardings += n
@@ -420,11 +420,11 @@ func validateImmigration(w *World) error {
 	sampleTransit := 0
 	sampleBoardings := map[string]int{}
 	for _, j := range r.Journeys {
-		if !validTile(j.Gateway) || !validTile(j.Home) || j.People < 1 || j.People > 4 || (j.Mode != "transit" && j.Cars != math.Ceil(float64(j.People)/2)) || (j.Mode == "transit" && j.Cars != 0 && j.Cars != math.Ceil(float64(j.People)/2)) || (j.Mode != "" && j.Mode != "car" && j.Mode != "transit") || !finite(j.Minutes) || j.Minutes < 0 || len(j.Path) == 0 || len(j.Path) > 2048 {
+		if !w.validTile(j.Gateway) || !w.validTile(j.Home) || j.People < 1 || j.People > 4 || (j.Mode != "transit" && j.Cars != math.Ceil(float64(j.People)/2)) || (j.Mode == "transit" && j.Cars != 0 && j.Cars != math.Ceil(float64(j.People)/2)) || (j.Mode != "" && j.Mode != "car" && j.Mode != "transit") || !finite(j.Minutes) || j.Minutes < 0 || len(j.Path) == 0 || len(j.Path) > 2048 {
 			return bad
 		}
 		if j.Mode == "transit" {
-			if len(j.Lines) == 0 || len(j.Boardings) == 0 || len(j.Lines) > Count || len(j.Boardings) > Count {
+			if len(j.Lines) == 0 || len(j.Boardings) == 0 || len(j.Lines) > w.CellCount() || len(j.Boardings) > w.CellCount() {
 				return bad
 			}
 			sampleTransit += j.People
@@ -442,12 +442,12 @@ func validateImmigration(w *World) error {
 			return bad
 		}
 		for _, stop := range j.Stops {
-			if !validTile(stop) {
+			if !w.validTile(stop) {
 				return bad
 			}
 		}
 		for _, i := range j.Path {
-			if !validTile(i) {
+			if !w.validTile(i) {
 				return bad
 			}
 		}
@@ -465,7 +465,7 @@ func validateImmigration(w *World) error {
 		return bad
 	}
 	for i, n := range r.RoadPasses {
-		if !validTile(i) || !finite(n) || n <= 0 || w.Last.Transport.ImmigrationPasses[i] != n || w.Last.Traffic == nil || w.Last.Traffic.Cells[i].Arrived.Cars+1e-7 < n || w.Last.Traffic.Cells[i].Served.Cars+1e-7 < n {
+		if !w.validTile(i) || !finite(n) || n <= 0 || w.Last.Transport.ImmigrationPasses[i] != n || w.Last.Traffic == nil || w.Last.Traffic.Cells[i].Arrived.Cars+1e-7 < n || w.Last.Traffic.Cells[i].Served.Cars+1e-7 < n {
 			return bad
 		}
 	}

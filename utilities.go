@@ -325,14 +325,14 @@ func utilityBuffer[T any](buffer []T, capacity int) []T {
 	}
 	return buffer[:0]
 }
-func (s *utilityWorkspace) reset(nodes, edges int) *flowGraph {
+func (s *utilityWorkspace) reset(nodes, edges, count int) *flowGraph {
 	f := &s.graph
 	f.head = utilityBuffer(f.head, nodes)
 	f.to = utilityBuffer(f.to, edges)
 	f.next = utilityBuffer(f.next, edges)
 	f.capacity = utilityBuffer(f.capacity, edges)
-	s.inputs = resizeBuffer(s.inputs, Count)
-	s.outputs = resizeBuffer(s.outputs, Count)
+	s.inputs = resizeBuffer(s.inputs, count)
+	s.outputs = resizeBuffer(s.outputs, count)
 	for i := range s.inputs {
 		s.inputs[i] = -1
 	}
@@ -385,7 +385,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		}
 	}
 	edgeCapacity *= 2 // Every forward edge has a residual reverse edge.
-	f := workspace.reset(nodeCapacity, edgeCapacity)
+	f := workspace.reset(nodeCapacity, edgeCapacity, w.CellCount())
 	source, sink := f.node(), f.node()
 	inputs, outputs := workspace.inputs, workspace.outputs
 	conduits, sources, receivers := workspace.conduits, workspace.sources, workspace.receivers
@@ -403,7 +403,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		if inputs[i] < 0 {
 			continue
 		}
-		for _, j := range Adjacent(i) {
+		for _, j := range w.Adjacent(i) {
 			if inputs[j] >= 0 {
 				f.edge(outputs[i], inputs[j], 1e9)
 			}
@@ -416,18 +416,18 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 			if inputs[i] >= 0 {
 				addEdge(i)
 			}
-			x, y := i%Size, i/Size
+			x, y := i%w.Size, i/w.Size
 			if x > 0 && inputs[i-1] >= 0 {
 				addEdge(i - 1)
 			}
-			if x < Size-1 && inputs[i+1] >= 0 {
+			if x < w.Size-1 && inputs[i+1] >= 0 {
 				addEdge(i + 1)
 			}
-			if y > 0 && inputs[i-Size] >= 0 {
-				addEdge(i - Size)
+			if y > 0 && inputs[i-w.Size] >= 0 {
+				addEdge(i - w.Size)
 			}
-			if y < Size-1 && inputs[i+Size] >= 0 {
-				addEdge(i + Size)
+			if y < w.Size-1 && inputs[i+w.Size] >= 0 {
+				addEdge(i + w.Size)
 			}
 			return
 		}

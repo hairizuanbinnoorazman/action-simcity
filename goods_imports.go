@@ -14,10 +14,10 @@ type GoodsImport struct {
 }
 
 func importSpec(w *World, at int) (string, float64, int, float64) {
-	if !validTile(at) {
+	if !w.validTile(at) {
 		return "", 0, 0, 0
 	}
-	if (at%Size == 0 || at%Size == Size-1 || at/Size == 0 || at/Size == Size-1) && IsRoad(w.Tiles[at].Road) {
+	if (at%w.Size == 0 || at%w.Size == w.Size-1 || at/w.Size == 0 || at/w.Size == w.Size-1) && IsRoad(w.Tiles[at].Road) {
 		return "border", 6, 2, 48
 	}
 	switch w.Tiles[at].Building {
@@ -120,14 +120,14 @@ func validateGoodsImports(w *World) error {
 	seen := map[int]bool{}
 	active := 0
 	for _, o := range w.GoodsImports {
-		if o.ID < 1 || o.ID >= w.NextGoodsImportID || seen[o.ID] || !validTile(o.Gateway) || !finite(o.Amount) || o.Amount < 1 || o.Amount > 60 || !finite(o.Remaining) || o.Remaining < 0 || o.Remaining > o.Amount || o.Arrival < 1 {
+		if o.ID < 1 || o.ID >= w.NextGoodsImportID || seen[o.ID] || !w.validTile(o.Gateway) || !finite(o.Amount) || o.Amount < 1 || o.Amount > 60 || !finite(o.Remaining) || o.Remaining < 0 || o.Remaining > o.Amount || o.Arrival < 1 {
 			return fmt.Errorf("invalid goods import")
 		}
 		seen[o.ID] = true
 		expected := 5.0
 		switch o.Kind {
 		case "border":
-			if o.Gateway%Size != 0 && o.Gateway%Size != Size-1 && o.Gateway/Size != 0 && o.Gateway/Size != Size-1 {
+			if o.Gateway%w.Size != 0 && o.Gateway%w.Size != w.Size-1 && o.Gateway/w.Size != 0 && o.Gateway/w.Size != w.Size-1 {
 				return fmt.Errorf("invalid border import")
 			}
 			expected = 6

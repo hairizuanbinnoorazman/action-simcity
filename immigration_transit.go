@@ -145,7 +145,7 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 	boardings := []string{}
 	for cursor, limit := best, len(tree.parent); cursor >= 0 && limit > 0; limit-- {
 		physical := cursor % tree.nodeStride
-		if physical < Count {
+		if physical < t.w.CellCount() {
 			segments = append(segments, []int{physical})
 		}
 		if id := tree.boarding[cursor]; id != "" {
@@ -249,7 +249,7 @@ func (t *immigrationTransit) suspendedCause(gateways []PassengerGateway, home in
 		for _, id := range route.boardings {
 			for _, line := range t.a.Lines {
 				if line.ID == id && line.Fleet == 0 && len(line.Stations) > 0 {
-					return fmt.Sprintf("Onward %s at (%d,%d) is suspended (fleet 0); restore its service", strings.ToUpper(line.Mode), line.Stations[0]%Size, line.Stations[0]/Size), id
+					return fmt.Sprintf("Onward %s at (%d,%d) is suspended (fleet 0); restore its service", strings.ToUpper(line.Mode), line.Stations[0]%t.w.Size, line.Stations[0]/t.w.Size), id
 				}
 			}
 		}

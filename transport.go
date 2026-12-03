@@ -48,7 +48,7 @@ type Line struct {
 
 func trackPath(w *World, from, to int, mode string) []int {
 	anchor := func(at int) int {
-		for _, j := range append([]int{at}, Adjacent(at)...) {
+		for _, j := range append([]int{at}, w.Adjacent(at)...) {
 			if w.Tiles[j].Track == Key(mode) {
 				return j
 			}
@@ -59,7 +59,7 @@ func trackPath(w *World, from, to int, mode string) []int {
 	if start < 0 || end < 0 {
 		return nil
 	}
-	prev := make([]int, Count)
+	prev := make([]int, w.CellCount())
 	for i := range prev {
 		prev[i] = -1
 	}
@@ -75,7 +75,7 @@ func trackPath(w *World, from, to int, mode string) []int {
 			reverseInts(p)
 			return p
 		}
-		for _, j := range Adjacent(i) {
+		for _, j := range w.Adjacent(i) {
 			if prev[j] < 0 && w.Tiles[j].Track == Key(mode) {
 				prev[j] = i
 				queue = append(queue, j)
@@ -88,7 +88,7 @@ func trackPath(w *World, from, to int, mode string) []int {
 // roadPath finds the fastest road path between two bus stops, preferring dedicated busLane corridors.
 func roadPath(w *World, from, to int) ([]int, float64) {
 	anchor := func(at int) int {
-		for _, j := range Adjacent(at) {
+		for _, j := range w.Adjacent(at) {
 			if Front(w.Tiles[j].Road) {
 				return j
 			}
@@ -99,8 +99,8 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 	if start < 0 || end < 0 {
 		return nil, 0
 	}
-	dist := make([]float64, Count)
-	prev := make([]int, Count)
+	dist := make([]float64, w.CellCount())
+	prev := make([]int, w.CellCount())
 	for i := range dist {
 		dist[i] = math.Inf(1)
 		prev[i] = -1
@@ -132,7 +132,7 @@ func roadPath(w *World, from, to int) ([]int, float64) {
 			}
 			return p, ratio
 		}
-		for _, j := range Adjacent(cur.node) {
+		for _, j := range w.Adjacent(cur.node) {
 			r := w.Tiles[j].Road
 			if !RoadConnection(w.Tiles[cur.node], w.Tiles[j]) {
 				continue
@@ -168,7 +168,7 @@ func waterPath(w *World, from, to int) []int {
 	if start < 0 || end < 0 {
 		return nil
 	}
-	prev := make([]int, Count)
+	prev := make([]int, w.CellCount())
 	for i := range prev {
 		prev[i] = -1
 	}
@@ -184,7 +184,7 @@ func waterPath(w *World, from, to int) []int {
 			reverseInts(p)
 			return p
 		}
-		for _, j := range Adjacent(i) {
+		for _, j := range w.Adjacent(i) {
 			if prev[j] < 0 && w.Tiles[j].Terrain == "water" {
 				prev[j] = i
 				queue = append(queue, j)
@@ -383,6 +383,7 @@ type routeEdge struct {
 	boarding string
 }
 type routeTree struct {
+	tileCount           int
 	mode                string
 	distance            []float64
 	parent, destination []int
@@ -438,6 +439,7 @@ func (h *routeHeap) pop() heapEntry {
 
 type employerEntrance struct{ front, component int }
 type routeNetwork struct {
+	size, tileCount                       int
 	vehicleLinks, localLinks              []uint8
 	walkCosts, bikeCosts, carCosts, waits []float64
 	employers                             []employerEntrance
@@ -448,7 +450,7 @@ type routeNetwork struct {
 // Infrastructure and service configuration are fixed during one allocation pass.
 // Employer eligibility is reapplied on each search; seat quotas stay in PlanTransport.
 func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
-	network := &routeNetwork{vehicleLinks: make([]uint8, Count), localLinks: make([]uint8, Count), walkCosts: make([]float64, Count), bikeCosts: make([]float64, Count), carCosts: make([]float64, Count), waits: make([]float64, Count)}
+	network := &routeNetwork{size: w.Size, tileCount: w.CellCount(), vehicleLinks: make([]uint8, w.CellCount()), localLinks: make([]uint8, w.CellCount()), walkCosts: make([]float64, w.CellCount()), bikeCosts: make([]float64, w.CellCount()), carCosts: make([]float64, w.CellCount()), waits: make([]float64, w.CellCount())}
 	for i, t := range w.Tiles {
 		network.walkCosts[i] = 2
 		network.bikeCosts[i] = 1.6
@@ -467,9 +469,9 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 		network.carCosts[i] += trafficDelay(w, i, "car")
 		network.waits[i] = roadCrossingWait(t)
 		// Match Adjacent's left/right/up/down order when shortest-path costs tie.
-		for d, delta := range [4]int{-1, 1, -Size, Size} {
+		for d, delta := range [4]int{-1, 1, -w.Size, w.Size} {
 			j := i + delta
-			if !validTile(j) || (d == 0 && i%Size == 0) || (d == 1 && i%Size == Size-1) {
+			if !w.validTile(j) || (d == 0 && i%w.Size == 0) || (d == 1 && i%w.Size == w.Size-1) {
 				continue
 			}
 			if RoadConnection(t, w.Tiles[j]) {
@@ -493,12 +495,12 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 	for _, l := range a.Lines {
 		for _, s := range l.Stations {
 			if _, ok := nodes[s]; !ok {
-				nodes[s] = Count + len(stationIDs)
+				nodes[s] = w.CellCount() + len(stationIDs)
 				stationIDs = append(stationIDs, s)
 			}
 		}
 	}
-	network.baseNodes = Count + len(stationIDs)
+	network.baseNodes = w.CellCount() + len(stationIDs)
 	nextNode := network.baseNodes
 	edges := map[int][]routeEdge{}
 	add := func(from, to int, cost float64, r *ride, boarding string) {
@@ -563,6 +565,7 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 		steps = network.carCosts
 		seedCost = 6
 	}
+	tree.tileCount = network.tileCount
 	tree.mode = mode
 	tree.nodeStride = 0
 	tree.distance = resizeBuffer(tree.distance, nextNode)
@@ -606,8 +609,8 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 				h.push(heapEntry{value, e.to})
 			}
 		}
-		if i < Count {
-			for d, delta := range [4]int{-1, 1, -Size, Size} {
+		if i < network.tileCount {
+			for d, delta := range [4]int{-1, 1, -network.size, network.size} {
 				if links[i]&(1<<d) == 0 {
 					continue
 				}
@@ -632,7 +635,7 @@ func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
 		if tree.nodeStride > 0 {
 			physical = cursor % tree.nodeStride
 		}
-		if physical < Count {
+		if physical < tree.tileCount {
 			path = append(path, physical)
 		}
 		if tree.boarding[cursor] != "" {
@@ -743,7 +746,7 @@ func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string
 				options := []option{}
 				if st.Active {
 					for ti := range trees {
-						for _, f := range Adjacent(i) {
+						for _, f := range w.Adjacent(i) {
 							if Front(w.Tiles[f].Road) && finite(trees[ti].distance[f]) {
 								options = append(options, option{ti, f, trees[ti].distance[f] + 1})
 							}

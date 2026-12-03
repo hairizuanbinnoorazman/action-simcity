@@ -47,6 +47,7 @@ type Placement struct {
 	Tool string `json:"tool"`
 }
 type Command struct {
+	MapSize          int             `json:"mapSize,omitempty"`
 	Density          int             `json:"density,omitempty"`
 	Type             string          `json:"type"`
 	RequestID        string          `json:"requestId"`
@@ -280,7 +281,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 				built++
 				if kind == "zone" {
 					front := false
-					for _, nb := range Adjacent(p.Y*Size + p.X) {
+					for _, nb := range next.Adjacent(p.Y*next.Size + p.X) {
 						if Front(next.Tiles[nb].Road) {
 							front = true
 							break
@@ -450,9 +451,17 @@ func (e *Engine) execute(cmd Command) commandReply {
 		runtime.Paused = true
 		result = success("City imported and validated by the Go server.")
 	case "reset":
-		next = NewWorld()
+		size := cmd.MapSize
+		if size == 0 {
+			size = DefaultMapSize
+		}
+		if !supportedMapSize(size) {
+			result = failure("Choose a supported map size (128 or 256).")
+			break
+		}
+		next = newWorld(size)
 		runtime.Paused = true
-		result = success("New server city ready. Manual checkpoint is retained.")
+		result = success(fmt.Sprintf("New %d × %d server city ready. Manual checkpoint is retained.", size, size))
 	}
 	if !result.OK {
 		return reply(result, 200)
@@ -530,13 +539,17 @@ func (e *Engine) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		home, err := strconv.Atoi(r.URL.Query().Get("tile"))
-		if err != nil || !validTile(home) {
+		if err != nil || home < 0 {
 			http.Error(w, "Invalid housing tile", 400)
 			return
 		}
 		pub := e.view.Load()
 		if pub == nil || pub.worldObj == nil || pub.analysisObj == nil {
 			http.Error(w, "State unavailable", 503)
+			return
+		}
+		if !pub.worldObj.validTile(home) {
+			http.Error(w, "Invalid housing tile", 400)
 			return
 		}
 		preview := PreviewCommute(pub.worldObj, pub.analysisObj, home)

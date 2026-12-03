@@ -13,6 +13,7 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
+	catalog.MapSizes = append([]int{}, supportedMapSizes[:]...)
 	if err = json.Unmarshal(data, &catalog); err != nil {
 		panic(err)
 	}

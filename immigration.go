@@ -14,24 +14,24 @@ type PassengerGateway struct {
 	ReachableHomes     int    `json:"reachableHomes"`
 }
 
-func boundaryTile(i int) bool {
-	return i%Size == 0 || i%Size == Size-1 || i < Size || i >= Count-Size
+func (w *World) boundaryTile(i int) bool {
+	return i%w.Size == 0 || i%w.Size == w.Size-1 || i < w.Size || i >= w.CellCount()-w.Size
 }
 
 // Adjacent boundary road cells form one checkpoint. Inland links cannot merge
 // distinct crossings; incompatible highway/local edges cannot merge them either.
 func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 	result := []PassengerGateway{}
-	seen := make([]bool, Count)
+	seen := make([]bool, w.CellCount())
 	var waterLabels []int
 	var waterExternal []bool
 	for i, t := range w.Tiles {
-		if boundaryTile(i) && IsRoad(t.Road) && !seen[i] {
+		if w.boundaryTile(i) && IsRoad(t.Road) && !seen[i] {
 			cells := []int{i}
 			seen[i] = true
 			for q := 0; q < len(cells); q++ {
-				for _, n := range Adjacent(cells[q]) {
-					if !seen[n] && boundaryTile(n) && IsRoad(w.Tiles[n].Road) && RoadConnection(w.Tiles[cells[q]], w.Tiles[n]) {
+				for _, n := range w.Adjacent(cells[q]) {
+					if !seen[n] && w.boundaryTile(n) && IsRoad(w.Tiles[n].Road) && RoadConnection(w.Tiles[cells[q]], w.Tiles[n]) {
 						seen[n] = true
 						cells = append(cells, n)
 					}

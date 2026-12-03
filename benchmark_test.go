@@ -13,6 +13,8 @@ func BenchmarkDenseStep(b *testing.B) {
 	benchmarkStepWorld(b, DenseWorld(), false)
 }
 
+func BenchmarkLargeDenseStep(b *testing.B) { benchmarkStepWorld(b, denseWorld(256), false) }
+
 func BenchmarkDenseTransitStep(b *testing.B) { benchmarkStepWorld(b, DenseTransitWorld(), true) }
 
 // First-update routing includes initial immigration bookings, which warm-up

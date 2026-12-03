@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-func DenseWorld() *World {
-	w := NewWorld()
+func DenseWorld() *World { return denseWorld(DefaultMapSize) }
+func denseWorld(size int) *World {
+	w := newWorld(size)
 	w.Money = 1e8
 	w.Food = 1e6
 	placed := 0
@@ -20,7 +21,7 @@ func DenseWorld() *World {
 		if t.Terrain == "water" {
 			continue
 		}
-		x, y := i%Size, i/Size
+		x, y := i%w.Size, i/w.Size
 		if y%2 == 0 || x == 0 {
 			t.Road = "road"
 			for _, field := range utilityFields {
@@ -52,12 +53,12 @@ func DenseWorld() *World {
 func DenseTransitWorld() *World {
 	w := DenseWorld()
 	for _, x := range []int{20, 80} {
-		t := &w.Tiles[63*Size+x]
+		t := &w.Tiles[63*w.Size+x]
 		t.Building = "stationMetro"
 		t.Pop = 0
 	}
 	for x := 20; x <= 80; x++ {
-		w.Tiles[64*Size+x].Track = "metro"
+		w.Tiles[64*w.Size+x].Track = "metro"
 	}
 	return w
 }
@@ -85,7 +86,7 @@ func runBenchmark(months int) {
 	}
 	runtime.ReadMemStats(&memoryAfter)
 	sort.Float64s(timings)
-	result := map[string]any{"runtime": runtime.Version(), "implementation": "native-go", "map": []int{Size, Size}, "buildings": buildings, "population": w.Population, "months": months, "tickP50ms": timings[len(timings)/2], "tickP95ms": timings[minInt(len(timings)-1, int(float64(len(timings))*.95))], "limitations": "Synthetic monthly engine benchmark. No rendering, persistence/network serialization, lane traffic or dense civic-facility workload; The fixture can develop pollution, unrest and population collapse; inspect populationTrace. Not a sustainable-city or release-scale claim."}
+	result := map[string]any{"runtime": runtime.Version(), "implementation": "native-go", "map": []int{w.Size, w.Size}, "buildings": buildings, "population": w.Population, "months": months, "tickP50ms": timings[len(timings)/2], "tickP95ms": timings[minInt(len(timings)-1, int(float64(len(timings))*.95))], "limitations": "Synthetic monthly engine benchmark. No rendering, persistence/network serialization, lane traffic or dense civic-facility workload; The fixture can develop pollution, unrest and population collapse; inspect populationTrace. Not a sustainable-city or release-scale claim."}
 	cpuModel := "unavailable"
 	if cpuInfo, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		for _, line := range strings.Split(string(cpuInfo), "\n") {

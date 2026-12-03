@@ -35,3 +35,6 @@ Benchmarks must report hardware, workload, population, samples and excluded cost
 ## Design references
 
 [Unity's authority overview](https://mp-docs.dl.it.unity3d.com/netcode/2.3.2/terms-concepts/authority/) describes a server-authoritative instance running a shared simulation. This project's city-specific implementation is native Go, not Unity. [MDN's Web Workers overview](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API) distinguishes a browser background thread from a backend; moving work to a browser worker would not satisfy the user's backend requirement.
+
+
+Map-dimension follow-up (2026-12-03): reset commands accept `mapSize` 128 or 256 (omitting it preserves the default 128 creation behavior). The catalog advertises available sizes, while all simulation workspaces and bounds derive from the immutable world being analyzed. Readable saves/checkpoints/restarts retain `size`; legacy compact tuple decoding remains 128-only. Unsupported sizes or inconsistent tile counts reject before analysis. Shared clients adjust geometry after a cross-size reset/load/import. This keeps the single-owner model and immutable snapshot publication, with no mutable global dimensions. Whole-state serialization/transport is still a scale limitation.

@@ -39,6 +39,8 @@ A Python static server is no longer sufficient: the browser requires the Go API.
 
 Go owns construction validation/costs, world state, utility flows/storage, commuting and transit operations, growth/jobs/budgets, class-weighted road congestion, schools/police/fire, education/research, incidents, resource deliveries, the clock and saves. A single owner goroutine serializes ticks and commands; HTTP readers receive immutable snapshots. The browser sends commands and renders server-provided data and visual interpolation. It does not run an authoritative copy of the simulation.
 
+Choose **128 × 128** or **256 × 256** beside **New**, then confirm New to create that city. Choosing a size alone changes nothing. The larger map offers four times the cells; coordinates, starting connection, camera, minimap, routing and saves follow the current world size. Existing cities remain their saved size. The manual checkpoint can restore a city of either size. Whole-world snapshots remain in use; this is not streamed-terrain or large-population performance acceptance.
+
 Multiple browser views share one city and clock. Closing tabs does not stop a running server city. Restart restores the saved city **paused**; server downtime is not fast-forwarded. This is a local single-owner/shared-city development backend, not a finished authenticated multiplayer platform.
 
 ## Saves and compatibility
@@ -51,7 +53,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 
 | Implemented | Current limits |
 | --- | --- |
-| 128×128 square-grid map, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | 128×128 map size; production-scale streamed maps and undo stack remain planned |
+| Selectable 128×128 or 256×256 square-grid maps, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | Larger option has 65,536 cells; streamed terrain, sustainable 100k population, latency/frame-rate targets and undo remain unproven or planned |
 | Local roads, bike avenues, standalone walking/cycling paths and path bridges, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; monthly road-pressure queues and routing delays; lane-level physics, grade separation and collisions remain unfinished |
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Automatic stop order, monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
 | Finite factory output stores, located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no physical road-cargo queues; monthly road pressure feeds back into routing |
@@ -137,6 +139,7 @@ CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:transport-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:commute-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:shared-paths-browser
+CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:map-sizes-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:freight-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:goods-browser
 CITY_BASE_URL=http://127.0.0.1:18080 CHROMIUM_PATH=/path/to/chrome npm run test:manufacturing-browser

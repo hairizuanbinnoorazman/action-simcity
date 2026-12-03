@@ -14,10 +14,10 @@ try {
 
 const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TOOLS = catalog.tools;
-const SIZE = catalog.size;
+let SIZE = initial.world.size;
 const GROUPS = Object.fromEntries((catalog.groupOrder || Object.keys(catalog.groups)).map(k => [k, catalog.groups[k]]));
 const GROUP_LABELS = { Districts:'Zoning', 'Direct build':'Direct build (legacy)', Rail: 'Rail & Bus', 'Air & Sea': 'Air, Sea & Space' };
-const at = (w, x, y) => (x >= 0 && y >= 0 && x < SIZE && y < SIZE ? w.tiles[y * SIZE + x] : null);
+const at = (w, x, y) => (x >= 0 && y >= 0 && x < w.size && y < w.size ? w.tiles[y * w.size + x] : null);
 const footprintOf = kind => {
   const fp = TOOLS[kind]?.footprint;
   return fp && fp.length === 2 ? [Math.max(1,fp[0]),Math.max(1,fp[1])] : [1, 1];
@@ -54,7 +54,7 @@ let analysis = hydrate(initial.analysis);
 let runtime = initial.runtime;
 let connected = true, pendingCount = 0, commandQueue = Promise.resolve(), syncing = false;
 let tool = 'road', group = 'Streets', panel = 'guide', paused = initial.runtime.paused;
-let selected = null, hover = null, zoom = 23, camera = { x: 22, y: 64 };
+let selected = null, hover = null, zoom = 23, camera = { x: 22, y: SIZE/2 }, viewportBounds = null;
 let drag = null, lastCell = null, toastTimer, visualClock = 0, previousFrame = 0, focusedLine = null;
 let arrivalPreview = null;
 let commutePreview = null, previewPendingHome = null, previewRequest = 0, previewRoute = null;
@@ -75,6 +75,18 @@ function connectionStatus() {
   document.body.dataset.serverBusy = pendingCount ? 'true' : 'false';
 }
 
+function syncMapDimensions() {
+  document.body.dataset.mapSize=String(SIZE);
+  mini.width=mini.height=miniCache.width=miniCache.height=Math.max(150,SIZE);
+  $('coordinate-range').textContent=`(0–${SIZE-1})`;
+  $('map-dimensions').textContent=`${SIZE} × ${SIZE}`;
+  $('map-summary').textContent=`Temperate region · ${(SIZE*SIZE).toLocaleString()} map cells (${SIZE} × ${SIZE})`;
+  $('tile-x').max=$('tile-y').max=String(SIZE-1);
+  $('tile-x').value='21';$('tile-y').value=String(SIZE/2);
+  const choice=$('new-map-size');
+  if(!choice.options.length)choice.innerHTML=(catalog.mapSizes||[catalog.size]).map(s=>`<option value="${s}">${s} × ${s}</option>`).join('');
+  choice.value=String(SIZE);
+}
 function applyState(state) {
   if (runtime.instance && state.runtime.instance !== runtime.instance) {
     location.reload();
@@ -82,7 +94,13 @@ function applyState(state) {
   }
   if (state.runtime.revision < runtime.revision) return;
   const changedMonth = state.world.month !== world.month;
+  const changedSize=state.world.size!==world.size;
   world = state.world;
+  if(changedSize) {
+    SIZE=world.size;selected=null;hover=null;drag=null;lastCell=null;focusedLine=null;
+    arrivalPreview=null;commutePreview=null;previewRoute=null;draftInputs.clear();
+    camera={x:22,y:SIZE/2};syncMapDimensions();
+  }
   analysis = hydrate(state.analysis);
   runtime = state.runtime;
   paused = runtime.paused;
@@ -491,10 +509,10 @@ function objectives() {
   const active = t => world.tiles.some((c, i) => c.building === t && analysis.status.get(i)?.active);
   const activeOutput = field => [...analysis.status.values()].some(s => s.active && s[field] > 0);
   const essentialServices = ['powerOutput', 'waterOutput', 'sewageOutput'].every(activeOutput);
-  const startLabel = analysis.roadLabels?.[64 * SIZE + 20];
+  const startLabel = analysis.roadLabels?.[(SIZE/2) * SIZE + 20];
   const startRoadCount = startLabel >= 0 && analysis.groups?.[startLabel] ? analysis.groups[startLabel].cells.length : 0;
   return [
-    [startRoadCount > 21, 'Extend the starting road', 'Drag from the road at (20, 64).'],
+    [startRoadCount > 21, 'Extend the starting road', `Drag from the road at (20, ${SIZE/2}).`],
     [essentialServices, 'Connect essential services', 'Use Power plant + Water works (includes treatment), or Well pump + Sewage treatment. Solar needs seasonal backup. City care shows utility supply/demand; upgrade busy conduits with mains.'],
     [active('farm') && active('factory'), 'Grow food and create jobs', 'Place a farm (Food) and let an Industrial zone develop.'],
     [analysis.population >= 24, 'Welcome 24 residents', 'Zone homes, then advance a few months.'],
@@ -1118,7 +1136,7 @@ function renderPanel() {
     document.querySelectorAll('[data-cancel-import]').forEach(b=>b.onclick=()=>sendCommand('cancel_goods_import',{value:Number(b.dataset.cancelImport)}).then(r=>toast(r.reason)));
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, 64)</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>128 × 128 total square-grid cells. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain long-term expansion goals beyond this playable Go-authoritative implementation.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, ${SIZE/2})</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on a connected road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>${SIZE} × ${SIZE} total square-grid cells. Choose the next city’s map size beside New; 256 × 256 provides four times the land. Developed-city performance at that size is still under testing. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain unfinished requirements.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1129,18 +1147,7 @@ function renderPanel() {
         toast('The old browser save is invalid.');
       }
     };
-    if ($('reset')) $('reset').onclick = () => {
-      if (confirm('Start a new server city? This replaces the live city for all connected views. The manual checkpoint is retained.')) {
-        sendCommand('reset').then(r => {
-          if (r.ok) {
-            selected = null;
-            draftInputs.clear();
-            camera = { x: 22, y: 64 };
-            toast(r.reason);
-          }
-        });
-      }
-    };
+    if ($('reset')) $('reset').onclick = resetCity;
   }
   restoreDrafts(focusState);
   document.querySelectorAll('[data-traffic-fleet]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficFleet));
@@ -1489,16 +1496,17 @@ canvas.addEventListener('wheel', e => {
   e.preventDefault();
   zoom = Math.max(5, Math.min(55, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
 }, { passive: false });
-function clampCamera() {
-  camera.x = Math.max(0, Math.min(SIZE, camera.x));
-  camera.y = Math.max(0, Math.min(SIZE, camera.y));
+function clampCamera(r=canvas.getBoundingClientRect()) {
+  const halfWidth=Math.min(SIZE/2,r.width/zoom/2),halfHeight=Math.min(SIZE/2,r.height/zoom/2);
+  camera.x=Math.max(halfWidth,Math.min(SIZE-halfWidth,camera.x));
+  camera.y=Math.max(halfHeight,Math.min(SIZE-halfHeight,camera.y));
 }
 mini.onclick = e => {
   const r = mini.getBoundingClientRect();
   camera.x = (e.clientX - r.left) / r.width * SIZE;
   camera.y = (e.clientY - r.top) / r.height * SIZE;
 };
-$('home-view').onclick = () => { camera = { x: 22, y: 64 }; zoom = 23; };
+$('home-view').onclick = () => { camera = { x: 22, y: SIZE/2 }; zoom = 23; };
 $('zoom-in').onclick = () => (zoom = Math.min(55, zoom * 1.2));
 $('zoom-out').onclick = () => (zoom = Math.max(5, zoom / 1.2));
 function parseCoords() {
@@ -1510,24 +1518,24 @@ function parseCoords() {
 }
 $('place').onclick = () => {
   const c = parseCoords();
-  if (!c) return toast('Enter whole-number coordinates from 0 to 127.');
+  if (!c) return toast(`Enter whole-number coordinates from 0 to ${SIZE-1}.`);
   action(c.x, c.y);
 };
 $('go').onclick = () => {
   const c = parseCoords();
-  if (!c) return toast('Enter whole-number coordinates from 0 to 127.');
+  if (!c) return toast(`Enter whole-number coordinates from 0 to ${SIZE-1}.`);
   camera = { x: c.x + 0.5, y: c.y + 0.5 };
   selected = c.y * SIZE + c.x;
   focusInspector();
 };
 function resetCity() {
   if (confirm('Start a new server city? This replaces the live city for all connected views. The manual checkpoint is retained.')) {
-    sendCommand('reset').then(r => {
+    sendCommand('reset', {mapSize:Number($('new-map-size').value)}).then(r => {
       if (r.ok) {
         selected = null;
         focusedLine = null;
         draftInputs.clear();
-        camera = { x: 22, y: 64 };
+        camera = { x: 22, y: SIZE/2 };
         toast(r.reason);
       }
     });
@@ -1614,9 +1622,9 @@ function drawChart() {
 
 // Render minimap onto cached offscreen canvas only when world state updates (eliminates 16,384 tile loops at 60 FPS!).
 function drawMini() {
-  const s = 150 / SIZE;
+  const s = mini.width / SIZE;
   mcc.fillStyle = '#7f9872';
-  mcc.fillRect(0, 0, 150, 150);
+  mcc.fillRect(0, 0, mini.width, mini.height);
   world.tiles.forEach((t, i) => {
     if (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface) {
       const anchor = t.partOf ? world.tiles[t.partOf - 1] : t;
@@ -1708,7 +1716,9 @@ function draw(now) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#667e60';
   ctx.fillRect(0, 0, r.width, r.height);
+  clampCamera(r);
   const left = camera.x - r.width / zoom / 2, top = camera.y - r.height / zoom / 2;
+  viewportBounds={left,top,right:left+r.width/zoom,bottom:top+r.height/zoom,size:SIZE};
   const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(SIZE, Math.ceil(left + r.width / zoom));
   const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(SIZE, Math.ceil(top + r.height / zoom));
   const overlay = $('overlay').value;
@@ -2184,7 +2194,7 @@ function draw(now) {
   mc.drawImage(miniCache, 0, 0);
   mc.strokeStyle = '#f4edc0';
   mc.lineWidth = 1;
-  mc.strokeRect(left / SIZE * 150, top / SIZE * 150, r.width / zoom / SIZE * 150, r.height / zoom / SIZE * 150);
+  mc.strokeRect(left / SIZE * mini.width, top / SIZE * mini.height, r.width / zoom / SIZE * mini.width, r.height / zoom / SIZE * mini.height);
   requestAnimationFrame(draw);
 }
 
@@ -2222,6 +2232,7 @@ $('overlay').onchange = () => {
   renderOverlayLegend();
 };
 
+syncMapDimensions();
 renderTools();
 setTool('road');
 refresh();
@@ -2240,3 +2251,5 @@ requestAnimationFrame(draw);
 // Read-only diagnostic snapshot for QA; all play actions go through the visible interface.
 window.citySnapshot = () => JSON.parse(JSON.stringify(world));
 window.serverSnapshot = () => ({ ...runtime, connected });
+
+window.cityViewSnapshot = () => viewportBounds && ({...viewportBounds});

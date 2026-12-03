@@ -35,7 +35,7 @@ type CommutePreview struct {
 // option per search mode before other households claim job or seat capacity.
 func PreviewCommute(w *World, a *Analysis, home int) CommutePreview {
 	result := CommutePreview{Home: home, Choices: []CommuteChoice{}, Limitations: "Live planning preview before other households claim shared jobs and seats. Completed-month employment can differ. Score = travel, walking and waiting minutes + 0.5 times the one-way fare."}
-	if !validTile(home) || w.Tiles[home].Building != "home" {
+	if !w.validTile(home) || w.Tiles[home].Building != "home" {
 		result.Reason = "Select a housing tile to compare commute choices."
 		return result
 	}
@@ -99,7 +99,7 @@ func PreviewCommute(w *World, a *Analysis, home int) CommutePreview {
 
 func previewChoice(w *World, tree *routeTree, home int, jobs []int, lines map[string]Line, searchMode string) (CommuteChoice, bool) {
 	front := -1
-	for _, f := range Adjacent(home) {
+	for _, f := range w.Adjacent(home) {
 		if Front(w.Tiles[f].Road) && finite(tree.distance[f]) && (front < 0 || tree.distance[f] < tree.distance[front]) {
 			front = f
 		}
@@ -140,7 +140,7 @@ func previewChoice(w *World, tree *routeTree, home int, jobs []int, lines map[st
 func requiredTransitTree(network *routeNetwork, jobs []int) routeTree {
 	stride := network.transitNodes
 	n := stride * 2
-	tree := routeTree{mode: "transit", nodeStride: stride, distance: make([]float64, n), parent: make([]int, n), destination: make([]int, n), rides: make([]*ride, n), boarding: make([]string, n)}
+	tree := routeTree{tileCount: network.tileCount, mode: "transit", nodeStride: stride, distance: make([]float64, n), parent: make([]int, n), destination: make([]int, n), rides: make([]*ride, n), boarding: make([]string, n)}
 	for i := range tree.distance {
 		tree.distance[i] = math.Inf(1)
 		tree.parent[i] = -1
@@ -172,8 +172,8 @@ func requiredTransitTree(network *routeNetwork, jobs []int) routeTree {
 				queue.push(heapEntry{cost, to})
 			}
 		}
-		if node < Count {
-			for d, delta := range [4]int{-1, 1, -Size, Size} {
+		if node < network.tileCount {
+			for d, delta := range [4]int{-1, 1, -network.size, network.size} {
 				if network.localLinks[node]&(1<<d) != 0 {
 					j := node + delta
 					relax(j+layer*stride, routeEdge{cost: (network.walkCosts[node] + network.walkCosts[j] + network.waits[node] + network.waits[j]) / 2})

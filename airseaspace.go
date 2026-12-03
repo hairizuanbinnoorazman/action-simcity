@@ -39,8 +39,8 @@ func WaterComponents(w *World) ([]int, []bool) {
 	external := make([]bool, len(groups))
 	for id, cells := range groups {
 		for _, i := range cells {
-			x, y := i%Size, i/Size
-			if x == 0 || x == Size-1 || y == 0 || y == Size-1 {
+			x, y := i%w.Size, i/w.Size
+			if x == 0 || x == w.Size-1 || y == 0 || y == w.Size-1 {
 				external[id] = true
 				break
 			}
