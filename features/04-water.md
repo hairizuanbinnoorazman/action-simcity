@@ -15,3 +15,6 @@ Acceptance: cut a main and downstream buildings lose service; restore it and sto
 Separate square-grid pipe and sewer layers now carry finite monthly flows. Local roads include basic conduits; standalone larger mains can cross disconnected street districts. Combined water works, wells, treatment plants and initially empty water tanks have real capacities and power dependencies. Waste is proportional to delivered water; failed collection/treatment prevents normal consumer operation. Tanks fill from unused pumping and discharge conserved inventory. Utility cut/repair tools, overlays, live delivery preview, and per-tile inspector are playable.
 
 Pressure/elevation, aquifers, river sources, contamination, treatment quality/sludge and storm drainage remain planned. Current water units are game balancing values, not physical cubic metres.
+
+
+Factory-load follow-up (2026-12-03): industrial water requests now scale from 25% standby to 100% with storage-supported planned output. Sewage demand continues to follow actually delivered water. Idle factories retain service needs; missing delivery can prevent operation. This adds no pressure, aquifer or treatment-quality model. See [industry](06-industry-and-trade.md).

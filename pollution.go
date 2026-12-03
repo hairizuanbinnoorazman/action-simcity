@@ -104,7 +104,7 @@ type pollutionEmitter struct {
 	sourceID                        int
 }
 
-func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
+func buildingPollution(w *World, t *Tile, active bool, factoryLoad float64) pollutionEmitter {
 	if !active {
 		return pollutionEmitter{}
 	}
@@ -116,7 +116,7 @@ func buildingPollution(w *World, t *Tile, active bool) pollutionEmitter {
 	case "power":
 		return pollutionEmitter{air: 26 * cleanFactor, soil: 3.5 * cleanFactor, noise: 16, carbon: 28 * cleanFactor, radius: 7, sourceID: srcPower}
 	case "factory":
-		return pollutionEmitter{air: 22 * cleanFactor * float64(BuildingLevel(*t)), water: 12 * cleanFactor * float64(BuildingLevel(*t)), soil: 4.5 * cleanFactor * float64(BuildingLevel(*t)), noise: 22 * float64(BuildingLevel(*t)), carbon: 20 * cleanFactor * float64(BuildingLevel(*t)), radius: 6, sourceID: srcIndustry}
+		return pollutionEmitter{air: 22 * cleanFactor * float64(BuildingLevel(*t)) * factoryLoad, water: 12 * cleanFactor * float64(BuildingLevel(*t)) * factoryLoad, soil: 4.5 * cleanFactor * float64(BuildingLevel(*t)) * factoryLoad, noise: 22 * float64(BuildingLevel(*t)) * factoryLoad, carbon: 20 * cleanFactor * float64(BuildingLevel(*t)) * factoryLoad, radius: 6, sourceID: srcIndustry}
 	case "solar":
 		return pollutionEmitter{noise: 1, radius: 1, sourceID: srcSolar}
 	case "airport":
@@ -234,6 +234,10 @@ func soilDecayRate(w *World, t *Tile, activePark bool) float64 {
 }
 
 func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnalysis {
+	factories := a.Factories
+	if factories == nil {
+		factories = AnalyzeFactories(w, a)
+	}
 	air := make([]float64, Count)
 	water := make([]float64, Count)
 	soil := make([]float64, Count)
@@ -298,7 +302,7 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 		}
 		st := a.Status[i]
 		active := st != nil && st.Active
-		e := buildingPollution(w, t, active)
+		e := buildingPollution(w, t, active, factories[i].EmissionFactor)
 		if e.radius > 0 {
 			label := pollSourceNames[e.sourceID]
 			noiseBoost := e.noise
@@ -528,6 +532,10 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 	if a.Pollution == nil {
 		a.Pollution = AnalyzePollution(w, a, false)
 	}
+	factories := a.Factories
+	if factories == nil {
+		factories = AnalyzeFactories(w, a)
+	}
 	deposit := a.Pollution.soilDep
 	if deposit == nil {
 		deposit = make([]float64, Count)
@@ -540,7 +548,7 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 			if st == nil || !st.Active {
 				continue
 			}
-			e := buildingPollution(w, t, true)
+			e := buildingPollution(w, t, true, factories[i].EmissionFactor)
 			if e.soil > 0 {
 				x, y := i%Size, i/Size
 				spreadCombined(nil, nil, deposit, nil, nil, x, y, e.radius, 0, 0, e.soil, 0, -1)

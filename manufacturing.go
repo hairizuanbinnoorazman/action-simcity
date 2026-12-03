@@ -7,11 +7,14 @@ import (
 
 // Factory storage is located available goods, never an additional stock pool.
 type FactoryStorage struct {
-	Stored   float64 `json:"stored"`
-	Capacity float64 `json:"capacity"`
-	Nominal  float64 `json:"nominal"`
-	Next     float64 `json:"next"`
-	Reason   string  `json:"reason"`
+	Stored         float64 `json:"stored"`
+	Capacity       float64 `json:"capacity"`
+	Nominal        float64 `json:"nominal"`
+	Next           float64 `json:"next"`
+	Utilization    float64 `json:"utilization"`
+	UtilityFactor  float64 `json:"utilityFactor"`
+	EmissionFactor float64 `json:"emissionFactor"`
+	Reason         string  `json:"reason"`
 }
 type FactoryProduction struct {
 	Before    float64 `json:"before"`
@@ -30,6 +33,20 @@ func factoryStocks(w *World) map[int]float64 {
 	}
 	return stocks
 }
+func factoryPlan(w *World, t Tile, stored float64) FactoryStorage {
+	nominal := 10.0
+	if w.Tech {
+		nominal = 14
+	}
+	nominal *= float64(BuildingLevel(t))
+	f := FactoryStorage{Stored: stored, Capacity: 60 * float64(BuildingLevel(t)), Nominal: nominal}
+	f.Next = math.Min(nominal, math.Max(0, f.Capacity-stored))
+	f.Utilization = f.Next / nominal
+	// Standby services remain necessary even when output storage is full.
+	f.UtilityFactor = .25 + .75*f.Utilization
+	f.EmissionFactor = .1 + .9*f.Utilization
+	return f
+}
 func AnalyzeFactories(w *World, a *Analysis) map[int]FactoryStorage {
 	stocks := factoryStocks(w)
 	result := map[int]FactoryStorage{}
@@ -38,20 +55,20 @@ func AnalyzeFactories(w *World, a *Analysis) map[int]FactoryStorage {
 		if t.Building != "factory" {
 			continue
 		}
-		nominal := 10.0
-		if w.Tech {
-			nominal = 14
-		}
-		nominal *= float64(BuildingLevel(t))
-		f := FactoryStorage{Stored: stocks[i], Capacity: 60 * float64(BuildingLevel(t)), Nominal: nominal}
+		f := factoryPlan(w, t, stocks[i])
 		if !st.Active {
 			f.Reason = st.Reason
+			f.Next = 0
+			f.Utilization = 0
+			f.EmissionFactor = 0
+			if t.Abandoned {
+				f.UtilityFactor = 0
+			}
 		} else {
-			f.Next = math.Min(nominal, math.Max(0, f.Capacity-f.Stored))
 			switch {
 			case f.Next <= 1e-7:
 				f.Reason = "Output store full: connect customers or freight to collect goods."
-			case f.Next < nominal:
+			case f.Next < f.Nominal:
 				f.Reason = "Output limited by remaining storage space."
 			default:
 				f.Reason = "Storage space available for production."

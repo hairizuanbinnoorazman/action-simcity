@@ -15,3 +15,6 @@ Acceptance: disconnected consumers remain unpowered despite spare generation; de
 Separate cable networks have per-cell throughput and prioritized allocation; local outages can occur despite total spare generation. The playable power plant produces 30 monthly game units. Seasonal solar and initially empty 24-unit batteries support stored reserves; battery charge/discharge and generator delivery are conserved, rate-limited and constrained by cable capacity. Pumps and sewage treatment depend on delivered electricity. Basic local-road conduits and standalone trunk mains are distinct placement/removal layers.
 
 Fuel deliveries, calibrated MW/MWh, substations/voltage, grid losses, district heating and communications are still planned. The current plant does not consume fuel. Monthly game units should not be interpreted as a physical grid simulation.
+
+
+Factory-load follow-up (2026-12-03): industrial power requests scale from 25% standby to 100% according to storage-supported planned production before the flow solve. Utility delivery still determines whether the factory can operate; a live post-delivery preview can differ from the completed month's load. Density/research scaling and the same cable throughput/priorities remain in force. See [industry](06-industry-and-trade.md) for the operating-load checkpoint and limits.

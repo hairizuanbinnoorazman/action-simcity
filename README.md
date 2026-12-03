@@ -91,7 +91,7 @@ New factory output is located at its actual producer; ordinary shop/mall deliver
 
 Imports in **Strategy** are paid on order and arrive at the selected outside road (2 months, $6/good, 48/month unloading), cargo port (3 months, $5/good, 24/month) or cargo airport (1 month, $8/good, 12/month). Unavailable gateways hold imports; cancel undelivered quantities for a refund. Cargo exports use factory-origin stock, so importing goods does not automatically re-export them for guaranteed arbitrage. New cities start with 80 goods explicitly staged at the west border road. Unlocated legacy/salvaged stock remains usable for local purchases, is labeled separately and generates no fabricated truck trips.
 
-Factory output stores hold 60 goods per density level. Full stores stop production; customer or freight collection frees space for the next monthly update. Inspect factories for live storage and output previews, plus completed-month storage holds. Old stock above capacity is preserved.
+Factory output stores hold 60 goods per density level. Full stores stop production; customer or freight collection frees space for the next monthly update. Inspect factories for live storage and output previews, plus completed-month storage holds. Old stock above capacity is preserved. Full stores now reduce utility requests to 25% standby and industrial emissions to 10%; partial output interpolates toward full load. Unready factories stop process emissions, while prior soil contamination persists. Jobs and upkeep continue. Live previews can differ from the completed month that filled the store.
 
 Gold lorries animate sampled last-month delivery paths more slowly than cars; all road freight passes are counted independently of that sample. Road transfers currently complete within one month; physical trip/cargo queues, full intermodal rail gateways, food freight and industrial input recipes remain unfinished. Strategic resource redirection and rocket assembly still consume city stock without a modeled road leg.
 
@@ -113,7 +113,7 @@ go test -race ./...
 go run . -benchmark 30
 ```
 
-Go tests cover native mechanics, five legacy comparison fixtures (including explicit finite-output/revenue differences in the no-shop case), persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
+Go tests cover native mechanics, five legacy comparison fixtures (including explicit finite-output, revenue and standby-load differences in the no-shop case), persistence/restart, checkpoints, command replay, save-directory ownership, rollback on failed persistence, concurrent dispatch, HTTP validation and ticking without browser clients.
 
 For repeatable allocation profiling, use `go test -run '^$' -bench '^BenchmarkDenseStep$' -benchtime=10x -count=3`. It warms the synthetic city for three months and measures months 4–13. Keep the same iteration count for comparisons: the city evolves and can develop severe unrest. Add `-cpuprofile /tmp/civic.cpu -memprofile /tmp/civic.mem` for Go profiles. `CITY_BENCHMARK_SAVE=/tmp/civic.json` optionally exports the final valid city for UI import or state comparison. Compare complete saved results with `node tests/compare-saves.mjs before.json after.json` (absolute numeric tolerance 1e-7; array order and all other values are exact).
 

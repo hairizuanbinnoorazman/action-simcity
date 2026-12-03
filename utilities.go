@@ -56,6 +56,8 @@ func utilityPriority(kind Key) int {
 	}
 	return 3
 }
+
+// UtilityDemand is nominal load; AnalyzeUtilities applies factory storage utilization.
 func UtilityDemand(t Tile) (float64, float64) {
 	if t.Abandoned {
 		return 0, 0
@@ -540,6 +542,17 @@ func chargeStorage(w *World, field string, sources []supply, main flowResult, st
 }
 func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	workspace := &utilityWorkspace{}
+	stocks := factoryStocks(w)
+	demandAt := func(i int) (float64, float64) {
+		t := w.Tiles[i]
+		p, d := UtilityDemand(t)
+		if t.Building == "factory" {
+			factor := factoryPlan(w, t, stocks[i]).UtilityFactor
+			p *= factor
+			d *= factor
+		}
+		return p, d
+	}
 	consumers := []demand{}
 	generators := []supply{}
 	batteries, tanks := []store{}, []store{}
@@ -549,7 +562,7 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 			continue
 		}
 		t := &w.Tiles[i]
-		p, _ := UtilityDemand(*t)
+		p, _ := demandAt(i)
 		consumers = append(consumers, demand{i, p, utilityPriority(t.Building)})
 		switch t.Building {
 		case "power":
@@ -569,7 +582,7 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	power := solveUtility(w, "cable", powerSources, consumers, nil, workspace)
 	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries, workspace)
 	powered := func(i int) bool {
-		need, _ := UtilityDemand(w.Tiles[i])
+		need, _ := demandAt(i)
 		return need == 0 || power.delivered[i] >= need-1e-7
 	}
 	pumps, treatment := []supply{}, []supply{}
@@ -590,7 +603,7 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 				treatment = append(treatment, supply{i, 80, false})
 			}
 		}
-		_, need := UtilityDemand(t)
+		_, need := demandAt(i)
 		waterDemand = append(waterDemand, demand{i, need, utilityPriority(t.Building)})
 	}
 	waterSources := append([]supply{}, pumps...)
@@ -625,7 +638,7 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 		if status[i] == nil {
 			continue
 		}
-		p, d := UtilityDemand(t)
+		p, d := demandAt(i)
 		ratio := .8
 		if t.Building == "farm" {
 			ratio = .1

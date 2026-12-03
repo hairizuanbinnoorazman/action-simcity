@@ -82,6 +82,10 @@ func TestReferenceParity(t *testing.T) {
 				c.Expected["goods"] = c.Expected["goods"].(float64) - 60
 				c.Expected["money"] = c.Expected["money"].(float64) - 60*2
 				c.Expected["income"] = c.Expected["income"].(float64) - 10*2
+				// Full storage now requests only standby utilities (25%).
+				c.Expected["power"] = c.Expected["power"].(float64) - 3
+				c.Expected["water"] = c.Expected["water"].(float64) - 1.5
+				c.Expected["sewage"] = c.Expected["sewage"].(float64) - 1.2
 			}
 			compareJSON(t, "", normalized, c.Expected)
 		})
