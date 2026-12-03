@@ -148,12 +148,13 @@ func zoneUtilityBlocker(i int, scope string, s *Status) *ZoneUtilityBlocker {
 }
 
 type ZoneParcel struct {
-	Blocker      *ZoneUtilityBlocker `json:"blocker,omitempty"`
-	Tile         int                 `json:"tile"`
-	Reason       string              `json:"reason"`
-	LandValue    float64             `json:"landValue"`
-	LastCheck    string              `json:"lastCheck,omitempty"`
-	CheckedMonth int                 `json:"checkedMonth,omitempty"`
+	RecheckReason string              `json:"recheckReason,omitempty"`
+	Blocker       *ZoneUtilityBlocker `json:"blocker,omitempty"`
+	Tile          int                 `json:"tile"`
+	Reason        string              `json:"reason"`
+	LandValue     float64             `json:"landValue"`
+	LastCheck     string              `json:"lastCheck,omitempty"`
+	CheckedMonth  int                 `json:"checkedMonth,omitempty"`
 }
 type ZoneAnalysis struct {
 	Demand  ZoneDemand   `json:"demand"`
@@ -346,6 +347,7 @@ func AnalyzeZones(w *World, a *Analysis) *ZoneAnalysis {
 			target = t.ZoneTarget
 		}
 		reason := zoneBasicReason(w, a, i, target)
+		basicReason := reason
 		switch {
 		case t.Abandoned:
 			reason = "Abandoned: restore services and reachable jobs/goods for two development checks to recover."
@@ -365,7 +367,20 @@ func AnalyzeZones(w *World, a *Analysis) *ZoneAnalysis {
 		if b, ok := w.ZoneBlockers[i]; ok {
 			blocker = &b
 		}
-		out.Parcels = append(out.Parcels, ZoneParcel{Tile: i, Reason: reason, LandValue: zoneLandValue(w, a, i), LastCheck: t.ZoneHold, CheckedMonth: t.ZoneChecked, Blocker: blocker})
+		recheckReason := ""
+		if blocker != nil {
+			switch {
+			case t.Building != "" && !t.Abandoned && t.ZoneBuild == 0 && target > t.Density:
+				recheckReason = "At the permitted density; no further development approval is currently due."
+			case basicReason != "":
+				recheckReason = "Current prerequisite: " + basicReason
+			case t.ZoneBuild == 0 && !t.Abandoned && out.Demand.forUse(t.Zone) <= 0:
+				recheckReason = fmt.Sprintf("No current %s demand; no new approval check while the market is covered.", t.Zone)
+			default:
+				recheckReason = "Waiting for the next eligible monthly check; limited checks rotate across parcels."
+			}
+		}
+		out.Parcels = append(out.Parcels, ZoneParcel{Tile: i, Reason: reason, LandValue: zoneLandValue(w, a, i), LastCheck: t.ZoneHold, CheckedMonth: t.ZoneChecked, Blocker: blocker, RecheckReason: recheckReason})
 	})
 	if len(out.Parcels) == 0 {
 		return nil

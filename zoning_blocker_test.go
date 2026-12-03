@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -139,5 +140,38 @@ func TestZoneUtilityHoldValidationAndZoneRemoval(t *testing.T) {
 	legacy.ZoneBlockers = nil
 	if err := ValidateWorld(legacy); err != nil {
 		t.Fatal("legacy unstructured check rejected", err)
+	}
+}
+
+func TestZoneHoldAnalysisExplainsNoCurrentMarketRecheck(t *testing.T) {
+	w := zonedTown(t)
+	put(t, w, 32, 63, "shop")
+	put(t, w, 33, 63, "zoneCommercial")
+	at := 63*Size + 33
+	// A saved historical result may outlive a remote commitment and market demand.
+	w.Month = 3
+	w.MutTile(at).ZoneHold = "Prior committed construction shortfall."
+	w.MutTile(at).ZoneChecked = 1
+	w.ZoneBlockers = map[int]ZoneUtilityBlocker{at: {Tile: 63*Size + 60, Scope: "committed", WaterDelivered: 1, WaterDemand: 2}}
+	before, _ := json.Marshal(w)
+	a := Analyze(w)
+	if a.Zones.Demand.Commercial != 0 {
+		t.Fatal("fixture market was not already covered")
+	}
+	found := false
+	for _, p := range a.Zones.Parcels {
+		if p.Tile == at {
+			found = p.Blocker != nil && p.CheckedMonth == 1 && strings.Contains(p.RecheckReason, "No current commercial demand")
+		}
+	}
+	if !found {
+		t.Fatal("old utility check lacked a current market eligibility explanation")
+	}
+	after, _ := json.Marshal(w)
+	if string(before) != string(after) {
+		t.Fatal("read-only diagnostics rewrote historical state")
+	}
+	if err := ValidateWorld(w); err != nil {
+		t.Fatal(err)
 	}
 }
