@@ -1232,6 +1232,9 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 
 	a.Factories = AnalyzeFactories(w, a)
 	a.FoodSupply = AnalyzeFoodSupply(w, a)
+	if fullSnapshot {
+		a.FoodSupply.Farms = AnalyzeFarmDeliveryAccess(w, a)
+	}
 	if len(a.Status) >= 256 {
 		// Overlap independent read-only post-utility analyses across cores.
 		w.ensureChunkRows()

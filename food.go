@@ -8,10 +8,11 @@ import (
 // FoodStocks are subsets of Food, sharing the provenance record shape with
 // goods but using a separate inventory and source-kind validation.
 type FoodSupply struct {
-	Stores     map[int]FoodStoreState `json:"stores,omitempty"`
-	Located    float64                `json:"located"`
-	Unlocated  float64                `json:"unlocated"`
-	Components map[int]bool           `json:"components"`
+	Farms      map[int]FarmDeliveryAccess `json:"farms,omitempty"`
+	Stores     map[int]FoodStoreState     `json:"stores,omitempty"`
+	Located    float64                    `json:"located"`
+	Unlocated  float64                    `json:"unlocated"`
+	Components map[int]bool               `json:"components"`
 }
 type FoodHome struct {
 	Need      float64 `json:"need"`
