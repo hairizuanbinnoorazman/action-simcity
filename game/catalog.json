@@ -128,7 +128,7 @@
       "upkeep": 2,
       "color": "#b0c96b",
       "sector": "agriculture",
-      "hint": "Produces 24 food/month. Needs road, power and water."
+      "hint": "Produces up to 24 food/month, scaled by reachable agricultural staff allocated at month start. New arrivals join production next month. Needs road, power and water."
     },
     "foodStore": {
       "name": "Food store",

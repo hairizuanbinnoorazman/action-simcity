@@ -26,6 +26,8 @@ func admissionMonth(t *testing.T, w *World, wanted map[int]int) *ImmigrationRepo
 func TestImmigrationNoTeleportIntoDisconnectedHousing(t *testing.T) {
 	w := starter(t)
 	w.Tiles[10+64*Size].Road = ""
+	addFoodStock(w, 63*Size+22, "farm", 20)
+	w.Food += 20 // Prior harvest isolates the gateway test from food bootstrap.
 	Step(w)
 	if Population(w) != 0 || w.Last.Migration.Arrived != 0 || w.Last.Immigration.Settled != 0 {
 		t.Fatal("residents appeared without gateway route")
@@ -176,6 +178,8 @@ func TestImmigrationAirArrivalsShareRunwaySlots(t *testing.T) {
 func TestImmigrationQueuesSurviveEngineRestartWithoutDuplicateArrivals(t *testing.T) {
 	w := passengerPortCity(t)
 	put(t, w, 26, 63, "farm") // Local food remains supplied after cutting border-road reserves.
+	addFoodStock(w, 63*Size+26, "farm", 20)
+	w.Food += 20
 	w.Tiles[64*Size].Road = ""
 	wanted := map[int]int{}
 	for x := 21; x <= 25; x++ {

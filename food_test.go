@@ -71,9 +71,14 @@ func TestFoodStocksAndHouseholdLedgersConserveInventory(t *testing.T) {
 	w := starter(t)
 	home := 63*Size + 24
 	Step(w)
+	closeNumber(t, w.Last.FoodProduction, 0) // No workers exist before the first arrivals.
+	closeNumber(t, w.Food, 200-w.Last.FoodConsumption)
+	Step(w)
+	before := w.Food
+	Step(w)
 	r := w.Last.FoodLogistics
 	closeNumber(t, r.Requested, r.Delivered+r.UnlocatedUsed+r.Unmet)
-	closeNumber(t, w.Food, 200+w.Last.FoodProduction-w.Last.FoodConsumption)
+	closeNumber(t, w.Food, before+w.Last.FoodProduction-w.Last.FoodConsumption)
 	if len(r.Movements) == 0 || r.Movements[0].From != 63*Size+22 {
 		t.Fatal("households did not use nearby farm stock")
 	}

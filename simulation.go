@@ -28,6 +28,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			timings.PreAnalyze = time.Since(mark)
 		}
 	}
+	transportWork := &transportWorkspace{}
+	harvest, harvestWorkers, harvestTransport := planFarmHarvest(w, a, transportWork)
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
@@ -72,8 +74,9 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		}
 		switch t.Building {
 		case "farm":
-			foodProduction += 24
-			addFoodStock(w, i, "farm", 24)
+			produced := harvest[i].Produced
+			foodProduction += produced
+			addFoodStock(w, i, "farm", produced)
 		case "factory":
 			f := a.Factories[i]
 			produced := f.Next
@@ -97,7 +100,6 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	if timings != nil {
 		mark = time.Now()
 	}
-	transportWork := &transportWorkspace{}
 	_, growthAccess := planTransport(w, a, true, nil, transportWork)
 	if timings != nil {
 		timings.TransportGrowth = time.Since(mark)
@@ -154,7 +156,9 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		mark = time.Now()
 	}
 	var currentTransport *TransportReport
-	if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
+	if harvestTransport != nil && movement.Departed == 0 {
+		currentTransport = harvestTransport
+	} else if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
 		currentTransport, _ = planTransport(w, a, false, nil, transportWork)
 	}
 	foodPlan := newMonthlyFoodPlan(w, a)
@@ -164,6 +168,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	}
 	population := Population(w)
 	food := foodPlan.commit(w)
+	food.Farms = harvest
+	food.HarvestWorkers = harvestWorkers
 	fillFoodStores(w, a, food)
 	served := food.Delivered + food.UnlocatedUsed
 	foodShortage := food.Unmet > 1e-7

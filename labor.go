@@ -120,6 +120,10 @@ func demographicBreakdown(w *World) (total, workingAge, laborForce, notInLF, stu
 }
 
 func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu float64) *LaborReport {
+	return computeLaborWithAssignments(w, a, transport, meanEdu, nil)
+}
+
+func computeLaborWithAssignments(w *World, a *Analysis, transport *TransportReport, meanEdu float64, assignments *laborAssignments) *LaborReport {
 	total, workingAge, laborForce, notInLF, students, retired := demographicBreakdown(w)
 	rep := &LaborReport{
 		TotalPopulation: total,
@@ -171,6 +175,11 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 		rep.TotalPositions += jobs
 	})
 
+	if assignments != nil {
+		assignments.Positions = compSectorJobs
+		assignments.Employed = map[int]map[string]int{}
+	}
+
 	// Compute skill-mismatch unfilled cap per sector (aerospace & high-skill sectors leave vacancies if under-educated!).
 	sectorMismatch := map[string]int{}
 	for _, s := range sectorOrder {
@@ -214,6 +223,9 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 			if compFillable <= 0 {
 				continue
 			}
+			if assignments != nil {
+				assignments.Employed[cid] = map[string]int{}
+			}
 			alloc := minInt(workers, compFillable)
 			assigned := 0
 			type remItem struct {
@@ -230,6 +242,9 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 				exact := float64(alloc) * float64(capJobs) / float64(compFillable)
 				base := minInt(capJobs, int(math.Floor(exact)))
 				sectorEmployed[s.id] += base
+				if assignments != nil {
+					assignments.Employed[cid][s.id] += base
+				}
 				assigned += base
 				if base < capJobs {
 					rems = append(rems, remItem{s.id, exact - float64(base), capJobs - base})
@@ -248,6 +263,9 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 				}
 				give := minInt(left, item.cap)
 				sectorEmployed[item.sec] += give
+				if assignments != nil {
+					assignments.Employed[cid][item.sec] += give
+				}
 				assigned += give
 				left -= give
 			}

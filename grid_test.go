@@ -58,6 +58,8 @@ func TestWorldDimensionsKeepGeometryAndSimulationSeparate(t *testing.T) {
 			if !preview.OK || !ride {
 				t.Fatal("deep commute or forced transit path unavailable")
 			}
+			// Geometry fixture: initial food is staged at this colony's actual border entry.
+			w.FoodStocks = []GoodsStock{{y*size + size - 1, "border", w.Food}}
 			Step(w)
 			if w.Population != 4 || w.Last.Transport.Served != 2 || w.Last.Goods.Delivered != 3 {
 				t.Fatalf("deep city did not operate: pop=%d transport=%+v goods=%+v", w.Population, w.Last.Transport, w.Last.Goods)

@@ -20,16 +20,18 @@ type FoodHome struct {
 	Unlocated float64 `json:"unlocated"`
 }
 type FoodReport struct {
-	Stored        float64          `json:"stored,omitempty"`
-	ByStore       map[int]float64  `json:"byStore,omitempty"`
-	Requested     float64          `json:"requested"`
-	Delivered     float64          `json:"delivered"`
-	UnlocatedUsed float64          `json:"unlocatedUsed"`
-	Unmet         float64          `json:"unmet"`
-	Lost          float64          `json:"lost"`
-	Homes         map[int]FoodHome `json:"homes"`
-	RoadPasses    map[int]float64  `json:"roadPasses"`
-	Movements     []GoodsMovement  `json:"movements"`
+	Farms          map[int]FarmHarvest `json:"farms,omitempty"`
+	HarvestWorkers int                 `json:"harvestWorkers,omitempty"`
+	Stored         float64             `json:"stored,omitempty"`
+	ByStore        map[int]float64     `json:"byStore,omitempty"`
+	Requested      float64             `json:"requested"`
+	Delivered      float64             `json:"delivered"`
+	UnlocatedUsed  float64             `json:"unlocatedUsed"`
+	Unmet          float64             `json:"unmet"`
+	Lost           float64             `json:"lost"`
+	Homes          map[int]FoodHome    `json:"homes"`
+	RoadPasses     map[int]float64     `json:"roadPasses"`
+	Movements      []GoodsMovement     `json:"movements"`
 }
 
 func locatedFood(w *World) float64 {
@@ -266,6 +268,9 @@ func validateFood(w *World) error {
 	r := w.Last.FoodLogistics
 	if r == nil {
 		return nil
+	}
+	if err := validateFarmHarvest(w, r); err != nil {
+		return err
 	}
 	if !nonnegative(r.Requested, r.Delivered, r.UnlocatedUsed, r.Unmet, r.Lost, r.Stored) || !finite(r.Requested) || !finite(r.Delivered) || !finite(r.UnlocatedUsed) || !finite(r.Unmet) || !finite(r.Lost) || !finite(r.Stored) || math.Abs(r.Requested-r.Delivered-r.UnlocatedUsed-r.Unmet) > 1e-6 {
 		return fmt.Errorf("invalid food ledger")

@@ -27,6 +27,8 @@ func immigrationMetroCity(t *testing.T) *World {
 	}
 	put(t, w, 20, 65, "stationMetro")
 	put(t, w, 65, 65, "stationMetro")
+	addFoodStock(w, 63*Size+58, "farm", 20)
+	w.Food += 20 // Established reserve before passenger-only access.
 	return w
 }
 func TestImmigrationMetroReachesRoadDisconnectedHomes(t *testing.T) {
@@ -120,6 +122,8 @@ func TestImmigrationTransfersReserveEveryService(t *testing.T) {
 	put(t, w, 90, 63, "factory")
 	put(t, w, 92, 63, "home")
 	put(t, w, 94, 63, "farm") // Passenger rail is not a food freight link.
+	addFoodStock(w, 63*Size+94, "farm", 20)
+	w.Food += 20
 	for x := 20; x <= 50; x++ {
 		put(t, w, x, 66, "metro")
 	}

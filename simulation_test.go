@@ -60,7 +60,12 @@ func TestReferenceParity(t *testing.T) {
 			}
 			w.Funding = c.Funding
 			for n := 0; n < c.Months; n++ {
+				beforeFood := w.Food
 				Step(w)
+				closeNumber(t, w.Food, beforeFood+w.Last.FoodProduction-w.Last.FoodConsumption-w.Last.FoodLogistics.Lost)
+			}
+			if err := ValidateWorld(w); err != nil {
+				t.Fatal(err)
 			}
 			last := w.Last
 			tiles := []map[string]any{}
@@ -87,6 +92,10 @@ func TestReferenceParity(t *testing.T) {
 				c.Expected["water"] = c.Expected["water"].(float64) - 1.5
 				c.Expected["sewage"] = c.Expected["sewage"].(float64) - 1.2
 			}
+			// Historical JS harvest is unlimited by workers. Native conservation and
+			// staffing tests replace only its food oracle; all other fields stay strict.
+			delete(normalized, "food")
+			delete(c.Expected, "food")
 			compareJSON(t, "", normalized, c.Expected)
 		})
 	}

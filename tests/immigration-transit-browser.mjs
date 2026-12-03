@@ -12,7 +12,12 @@ try{
  const snap=()=>page.evaluate(()=>window.citySnapshot());
  for(let x=21;x<=25;x++)await place(x,64);
  for(let x=55;x<=70;x++)await place(x,64);
- for(const[g,k,x]of [['Services','power',18],['Services','water',19],['Services','power',55],['Services','water',56],['Direct build','factory',57],['Food','farm',58],['Direct build','home',60]]){await choose(g,k);await place(x,63);}
+ for(const[g,k,x]of [['Services','power',18],['Services','water',19],['Services','power',55],['Services','water',56],['Direct build','factory',57],['Food','farm',58],['Food','foodStore',59],['Direct build','home',62]]){await choose(g,k);await place(x,63);}
+ // Establish resident farm workers and a real local reserve over a temporary road.
+ await choose('Streets','road');for(let x=26;x<=54;x++)await place(x,64);
+ for(let n=0;n<5;n++)await step();assert.equal((await snap()).tiles[63*128+62].pop,20);
+ assert.ok((await snap()).foodStocks.some(s=>s.kind==='foodStore'&&s.amount>0));
+ await choose('Tools','bulldoze');await place(40,64);await choose('Direct build','home');await place(60,63);
  await choose('Rail','metro');for(let x=20;x<=65;x++)await place(x,66);
  await choose('Rail','stationMetro');await place(20,64);assert.match(await page.locator('#toast').innerText(),/clear land beside a local road/);await place(20,65);await place(65,65);
  await page.locator('[data-panel=guide]').click();

@@ -21,6 +21,8 @@ try{
  await page.locator('#tile-x').fill('256');await page.locator('#go').click();assert.match(await page.locator('#toast').innerText(),/0 to 255/);
  await page.locator('#tile-x').fill('0');await page.locator('#tile-y').fill('0');await page.locator('#go').click();
  await page.waitForFunction(()=>{const v=window.cityViewSnapshot();return v?.left>=-.001&&v.top>=-.001&&v.left<1;});
+ // Physically connect the starting food reserve before an unstaffed remote farm can harvest.
+ await choose('Streets','road');for(let x=21;x<=255;x++)await place(x,128);for(let y=129;y<=244;y++)await place(255,y);
  await choose('Streets','road');for(let x=236;x<=255;x++)await place(x,244);
  for(const[g,t,x]of [['Services','power',237],['Services','water',238],['Food','farm',239],['Direct build','factory',240],['Direct build','home',241],['Direct build','shop',242]]){await choose(g,t);await place(x,243);}
  for(let n=0;n<3;n++)await step();let w=await snap();assert.equal(w.population,12);assert.equal(w.last.goodsLogistics.movements[0].from,243*256+240);

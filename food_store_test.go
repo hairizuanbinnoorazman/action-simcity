@@ -60,7 +60,9 @@ func TestFoodStoreBuffersFarmRoadCutAndRequiresServices(t *testing.T) {
 	home := 63*Size + 32
 	put(t, w, 32, 63, "home")
 	w.Tiles[home].Pop = 4
-	w.Population = 4
+	w.Tiles[63*Size+24].Pop = 20
+	w.Tiles[63*Size+25].Pop = 20
+	w.Population = Population(w)
 	Step(w)
 	if foodAtStore(w, store) <= 0 || w.Last.FoodLogistics.Stored <= 0 {
 		t.Fatal("farm surplus did not enter store")
