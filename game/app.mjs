@@ -669,6 +669,12 @@ function goodsLocation(i,kind) {
   const name=kind==='border'||(!kind&&border)?'Outside road':TOOLS[kind || tileAt(world, i)?.building]?.name || 'Former stock site';
   return `${name} (${i%SIZE}, ${Math.floor(i/SIZE)})`;
 }
+function researchInspector(anchor) {
+ if(tileAt(world,anchor).building!=='lab')return '';
+ const rr=world.last.researchActivity,l=rr?.labs?.[anchor];
+ if(!l)return '<br>No completed research staffing record yet. Labs need reachable workers at month start; newcomers contribute next month.';
+ return `<br><b>Research staffing · completed M${world.month}</b><br>Allocated research staff share at month start: ${foodFmt(l.staff)} / ${l.required}<br>${escHtml(l.reason)}<br>City research: ${foodFmt(rr.after-rr.before)} points · spent $${foodFmt(rr.spent)} · ${escHtml(rr.reason)}<br>Labs share pooled education/research workers in their job district. Utilities and upkeep retain service-based rules.`;
+}
 function goodsInspector(anchor) {
   const t=tileAt(world, anchor);
   if(!['factory','shop','mall','cargoPort','cargoAirport','freightTerminal'].includes(t.building)) return '';
@@ -1176,7 +1182,10 @@ function renderPanel() {
   } else if (panel === 'strategy') {
     const sp = world.space || { unlockedStage: 0, adoptedStage: 0, research: 0, budget: 0, vehicles: [], contracts: [], launchesTotal: 0, launchesSuccess: 0, recoveries: 0, payloadDelivered: 0, totalSpend: 0, totalRevenue: 0, playerWins: 0, rivalWins: 0 };
     const sa = analysis.space || { hasCampus: false, hasLaunchComplex: false, hasRecoveryPad: false, readyVehicles: 0, refurbishing: 0, stageName: 'No launch capability', nextStageName: 'Basic expendable launch', canAdoptNext: false, costPerPayloadUnit: 0, marketShare: 0 };
-    let text = `<span class="eyebrow">PLAN BEYOND THE BLOCK</span><h2>Invest in tomorrow.</h2><p class="description">Fund industrial research, redirect surplus resources, and build a reusable space-launch industry.</p><div class="form-row"><label for="tax">Residential tax: <b id="tax-value">${world.tax}%</b></label><input id="tax" type="range" min="5" max="20" value="${world.tax}"></div><small class="description">Above 15% raises grievances; above 18% residents leave.</small><h3>Advanced manufacturing</h3><p class="description">An operational lab and 24 residents are needed. $50 funds one research point per lab (up to 3). At 100%, factories produce 40% more goods.</p><div class="meter"><span style="width:${world.research}%"></span></div>${metric('Discovery', world.tech ? 'Unlocked ✓' : Math.floor(world.research) + ' / 100')}<div class="form-row"><label for="funding">${world.tech ? 'Research complete · actual monthly cost' : 'Monthly research budget'}: <b id="funding-value">$${world.tech ? 0 : world.funding}</b></label><input id="funding" type="range" min="0" max="500" step="50" value="${world.funding}" ${world.tech ? 'disabled' : ''}></div>`;
+    let text = `<span class="eyebrow">PLAN BEYOND THE BLOCK</span><h2>Invest in tomorrow.</h2><p class="description">Fund industrial research, redirect surplus resources, and build a reusable space-launch industry.</p><div class="form-row"><label for="tax">Residential tax: <b id="tax-value">${world.tax}%</b></label><input id="tax" type="range" min="5" max="20" value="${world.tax}"></div><small class="description">Above 15% raises grievances; above 18% residents leave.</small><h3>Advanced manufacturing</h3><p class="description">Needs serviced labs, reachable research workers and 24 residents at month start. New arrivals work next month. $50 buys one point per fully staffed lab-equivalent (up to 3), with an education bonus. No staffed capacity means no research charge. Completion retains unused budget. At 100%, factories produce 40% more goods.</p><div class="meter"><span style="width:${world.research}%"></span></div>${metric('Discovery', world.tech ? 'Unlocked ✓' : Math.floor(world.research) + ' / 100')}<div class="form-row"><label for="funding">${world.tech ? 'Research complete · actual monthly cost' : 'Monthly research budget'}: <b id="funding-value">$${world.tech ? 0 : world.funding}</b></label><input id="funding" type="range" min="0" max="500" step="50" value="${world.funding}" ${world.tech ? 'disabled' : ''}></div>`;
+
+    const rr=world.last.researchActivity;
+    if(rr)text+=`<div class="ledger"><b>Research · completed M${world.month}</b><br>${escHtml(rr.reason)}<br>Staffed lab-equivalents: ${foodFmt(rr.capacity)} / 3 · beginning residents: ${rr.population}<br>Progress: ${foodFmt(rr.after-rr.before)} points · spent $${foodFmt(rr.spent)} / $${foodFmt(rr.budget)} affordable budget<br>Beginning education: ${foodFmt(rr.education)}. Staff is pooled with education jobs; this is the completed month, not a live staffing forecast.</div>`;
 
     // --- Space Sector ---
     text += `<h3>Space & reusable rockets</h3><p class="description">Build a Space R&D campus, Launch complex, and Recovery & refurb pad (Air, Sea & Space tab). Education accelerates R&D; facilities must adopt unlocked blueprints.</p>`;
@@ -1503,6 +1512,7 @@ function renderInspector() {
     zoningInspector(anchor) +
     goodsInspector(anchor) +
     foodInspector(anchor) +
+    researchInspector(anchor) +
     (t.building === 'freightTerminal' ? `<br>Freight store: ${fmt(t.cargoGoods || 0)} / 48 goods · 12 goods/month handling` : '') +
     `<br>${layers}` +
     (s ? `<br>Power ${s.powerDelivered.toFixed(2)} / ${s.powerDemand.toFixed(2)} · Water ${s.waterDelivered.toFixed(2)} / ${s.waterDemand.toFixed(2)}<br>Sewage ${s.sewageTreated.toFixed(2)} / ${s.sewageDemand.toFixed(2)}` : '') +

@@ -276,6 +276,9 @@ func ValidateWorld(w *World) error {
 			return fmt.Errorf("factory production does not reconcile")
 		}
 	}
+	if err := validateResearch(w); err != nil {
+		return err
+	}
 	if err := validateGoodsReport(w, w.Last.Goods); err != nil {
 		return err
 	}

@@ -31,10 +31,10 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	transportWork := &transportWorkspace{}
 	staff, productionTransport := planProductionStaff(w, a, transportWork)
 	harvest, harvestWorkers := farmHarvestWithStaff(w, a, staff)
+	research := planResearch(w, a, staff)
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
-	labs := 0
 	goods := newGoodsReport(w)
 	advanceGoodsImports(w, a, goods)
 	factoryStockIdx := make(map[int]int, len(w.GoodsStocks))
@@ -100,8 +100,6 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 					w.GoodsStocks = append(w.GoodsStocks, GoodsStock{i, "factory", produced})
 				}
 			}
-		case "lab":
-			labs++
 		}
 	})
 	w.Food += foodProduction
@@ -269,19 +267,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		income = 0
 	}
 	availableForResearch := math.Max(0, w.Money+income-upkeep)
-	funding := math.Min(float64(w.Funding), availableForResearch)
-	wasTech := w.Tech
-	if labs > 0 && population >= 24 && !w.Tech {
-		w.Research = math.Min(100, w.Research+funding/50*float64(minInt(labs, 3))*(1+civic.MeanEducation/200))
-		if w.Research >= 100 {
-			w.Tech = true
-			w.Message = "Breakthrough: advanced manufacturing! Industry now produces 40% more goods."
-		}
-	}
-	researchExpense := 0.0
-	if labs > 0 && population >= 24 && w.Research > 0 && !wasTech {
-		researchExpense = funding
-	}
+	advanceResearch(w, research, availableForResearch)
+	researchExpense := research.Spent
 	spaceRep, spaceSpend := StepSpace(w, a, civic, math.Max(0, availableForResearch-researchExpense))
 	upkeep += spaceSpend
 
@@ -315,6 +302,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	}
 	traffic := StepTraffic(w, transport, goods, food)
 	w.Last = Last{
+		Research:         research,
 		FoodLogistics:    food,
 		Immigration:      immigration,
 		Traffic:          traffic,

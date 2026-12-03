@@ -86,6 +86,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	Research         *ResearchReport    `json:"researchActivity,omitempty"`
 	FoodLogistics    *FoodReport        `json:"foodLogistics,omitempty"`
 	Immigration      *ImmigrationReport `json:"immigration,omitempty"`
 	Traffic          *TrafficReport     `json:"traffic,omitempty"`

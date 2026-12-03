@@ -292,7 +292,7 @@
       "upkeep": 6,
       "color": "#b6a3e5",
       "sector": "education_research",
-      "hint": "Fund research in the Strategy panel. Requires utilities and 24 residents."
+      "hint": "Fund research in Strategy. Needs serviced labs, reachable research workers and 24 residents at month start. New arrivals work next month; no staffed capacity means no research charge."
     },
     "stationRail": {
       "name": "Rail station",
