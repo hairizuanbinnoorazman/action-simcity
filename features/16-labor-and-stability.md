@@ -61,3 +61,8 @@ Factory utilities and emissions still follow the storage-based load ceiling, and
 ## Laboratory production coupling (2026-12-03)
 
 Manufacturing labs now consume their pooled education/research staffing share from the same beginning-of-month allocation as farm and factory output. Zero staffing stops research progress and manufacturing research charges; new residents contribute the next month, and the 24-resident prerequisite uses beginning population. Completed Strategy/lab inspection records distinguish actual research charges from the configured budget. Education is a beginning-month productivity bonus; hard qualification gates and separate named researcher assignments remain unfinished. Space-campus research and other services retain their prior rules. See the research checkpoint for the full formula, completion spending and compatibility limits.
+
+
+## Food-store intake staffing (2026-12-03)
+
+Food stores now share beginning-month transport/logistics staffing with other transport jobs. Their share scales the nominal farm-surplus intake limit after household meals; zero allocated staff means zero replenishment. Multiple stores divide existing sector credits, and new arrivals enter the following month. Completed inspection reports allocated staff, staffed intake limit and actual receipts. This does not add outbound household-pickup staffing, individual handlers, wages or physical cargo queues; existing stocked food can still serve reachable homes under existing service rules. See the food checkpoint for conservation and validation scope.
