@@ -423,7 +423,7 @@ func TestZoningProjectionProtectsExistingUtilityCustomers(t *testing.T) {
 			t.Fatalf("pre-existing customer %d was already unsupplied: %s", i, st.Reason)
 		}
 	}
-	_, _, reason := zoneProjection(w, a, 63*Size+24, 1)
+	_, _, reason, _ := zoneProjection(w, a, 63*Size+24, 1)
 	if !strings.Contains(reason, "interrupt operational building") {
 		t.Fatalf("approval stole existing service: %s", reason)
 	}

@@ -383,11 +383,12 @@ func ApplyTerrain(w *World, x, y, radius int, tool string, targetElevation int) 
 		t := w.MutTile(e.idx)
 		if t.Zone != "" {
 			if e.isLandscape || e.isPond || e.newTerrain == "water" {
-				clearZone(t)
+				clearZone(w, e.idx, t)
 			} else {
 				t.ZoneBuild = 0
 				t.ZoneTarget = 0
 				t.ZoneHold = ""
+				delete(w.ZoneBlockers, e.idx)
 				t.ZoneChecked = 0
 			}
 		}

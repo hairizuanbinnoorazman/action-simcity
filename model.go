@@ -113,19 +113,20 @@ type Last struct {
 	Space            *SpaceReport       `json:"space,omitempty"`
 }
 type World struct {
-	FoodStocks           []GoodsStock      `json:"foodStocks,omitempty"`
-	Immigration          *ImmigrationState `json:"immigration,omitempty"`
-	Traffic              *TrafficState     `json:"traffic,omitempty"`
-	ZoneCursor           int               `json:"zoneCursor,omitempty"`
-	GoodsImports         []GoodsImport     `json:"goodsImports,omitempty"`
-	NextGoodsImportID    int               `json:"nextGoodsImportId,omitempty"`
-	GoodsStocks          []GoodsStock      `json:"goodsStocks,omitempty"`
-	Freight              *FreightState     `json:"freight,omitempty"`
-	Version              int               `json:"version"`
-	UtilityVersion       int               `json:"utilityVersion"`
-	Size                 int               `json:"size"`
-	Tiles                []Tile            `json:"tiles,omitempty"`
-	SparseTiles          map[int]Tile      `json:"sparseTiles,omitempty"`
+	ZoneBlockers         map[int]ZoneUtilityBlocker `json:"zoneBlockers,omitempty"`
+	FoodStocks           []GoodsStock               `json:"foodStocks,omitempty"`
+	Immigration          *ImmigrationState          `json:"immigration,omitempty"`
+	Traffic              *TrafficState              `json:"traffic,omitempty"`
+	ZoneCursor           int                        `json:"zoneCursor,omitempty"`
+	GoodsImports         []GoodsImport              `json:"goodsImports,omitempty"`
+	NextGoodsImportID    int                        `json:"nextGoodsImportId,omitempty"`
+	GoodsStocks          []GoodsStock               `json:"goodsStocks,omitempty"`
+	Freight              *FreightState              `json:"freight,omitempty"`
+	Version              int                        `json:"version"`
+	UtilityVersion       int                        `json:"utilityVersion"`
+	Size                 int                        `json:"size"`
+	Tiles                []Tile                     `json:"tiles,omitempty"`
+	SparseTiles          map[int]Tile               `json:"sparseTiles,omitempty"`
 	chunks               map[int]*TileChunk
 	chunkRows            []chunkRow
 	chunkRowsDirty       bool
@@ -304,6 +305,7 @@ func newWorld(size int) *World {
 }
 func (w *World) Clone() *World {
 	c := *w
+	c.ZoneBlockers = copyMap(w.ZoneBlockers)
 	c.Tiles = append([]Tile(nil), w.Tiles...)
 	if w.chunks != nil {
 		c.chunks = make(map[int]*TileChunk, len(w.chunks))
@@ -501,6 +503,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 			at.ZoneStress = 0
 			at.Abandoned = false
 			at.ZoneHold = ""
+			delete(w.ZoneBlockers, anchor)
 			at.ZoneChecked = 0
 			at.Pop = 0
 			at.Energy = 0
@@ -670,7 +673,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 	w.Money -= cost
 	switch def.Kind {
 	case "road":
-		clearZone(t)
+		clearZone(w, idx, t)
 		t.Road = Key(kind)
 		t.Surface = ""
 		if Front(Key(kind)) {
@@ -682,7 +685,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 	case "track":
 		t.Track = Key(kind)
 		if kind != "metro" {
-			clearZone(t)
+			clearZone(w, idx, t)
 			t.Surface = ""
 		}
 		if t.Terrain == "water" && kind != "metro" {
@@ -690,7 +693,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		}
 	default:
 		fw, fh := ToolFootprint(kind)
-		clearZone(t)
+		clearZone(w, idx, t)
 		t.Level = 0
 		t.Building = Key(kind)
 		t.Surface = ""
@@ -701,7 +704,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 				}
 				ci := (y+dy)*w.Size + (x + dx)
 				ct := w.MutTile(ci)
-				clearZone(ct)
+				clearZone(w, ci, ct)
 				ct.PartOf = idx + 1
 				ct.Surface = ""
 			}

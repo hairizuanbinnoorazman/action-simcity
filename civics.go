@@ -432,6 +432,7 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 			t.ZoneStress = 0
 			t.Abandoned = false
 			t.ZoneHold = ""
+			delete(w.ZoneBlockers, i)
 			t.ZoneChecked = 0
 			t.Pop = 0
 			t.Fire = 0

@@ -24,7 +24,8 @@ func HomeCapacity(w *World, a *Analysis, i int) int {
 	}
 	return capacity
 }
-func clearZone(t *Tile) {
+func clearZone(w *World, i int, t *Tile) {
+	delete(w.ZoneBlockers, i)
 	t.Zone = ""
 	t.Density = 0
 	t.ZoneBuild = 0
@@ -48,7 +49,7 @@ func PaintZone(w *World, x, y int, kind string, density int) Result {
 		if t.Abandoned {
 			return failure("Restore or bulldoze the abandoned building before removing its zoning.")
 		}
-		clearZone(t)
+		clearZone(w, i, t)
 		return success("Zoning removed; existing buildings and residents remain. Pending development cancelled.")
 	}
 	zone := Key(catalog.Tools[kind].Field)
@@ -74,10 +75,13 @@ func PaintZone(w *World, x, y int, kind string, density int) Result {
 	}
 	w.Money -= cost
 	if t.Zone != zone {
-		clearZone(t)
+		clearZone(w, i, t)
 	}
 	t.Zone = zone
 	t.Density = density
+	t.ZoneHold = ""
+	t.ZoneChecked = 0
+	delete(w.ZoneBlockers, i)
 	if t.Building != "" && t.Level == 0 {
 		t.Level = 1
 	}
@@ -118,12 +122,38 @@ func (d ZoneDemand) forUse(k Key) int {
 	return 0
 }
 
+// A historical projected service shortfall at a building, not a pipe/cable min-cut.
+type ZoneUtilityBlocker struct {
+	Tile           int     `json:"tile"`
+	Scope          string  `json:"scope"`
+	PowerDelivered float64 `json:"powerDelivered"`
+	PowerDemand    float64 `json:"powerDemand"`
+	WaterDelivered float64 `json:"waterDelivered"`
+	WaterDemand    float64 `json:"waterDemand"`
+	SewageTreated  float64 `json:"sewageTreated"`
+	SewageDemand   float64 `json:"sewageDemand"`
+}
+
+func zoneUtilityBlocker(i int, scope string, s *Status) *ZoneUtilityBlocker {
+	b := &ZoneUtilityBlocker{Tile: i, Scope: scope}
+	if s != nil {
+		b.PowerDelivered = s.PowerDelivered
+		b.PowerDemand = s.PowerDemand
+		b.WaterDelivered = s.WaterDelivered
+		b.WaterDemand = s.WaterDemand
+		b.SewageTreated = s.SewageTreated
+		b.SewageDemand = s.SewageDemand
+	}
+	return b
+}
+
 type ZoneParcel struct {
-	Tile         int     `json:"tile"`
-	Reason       string  `json:"reason"`
-	LandValue    float64 `json:"landValue"`
-	LastCheck    string  `json:"lastCheck,omitempty"`
-	CheckedMonth int     `json:"checkedMonth,omitempty"`
+	Blocker      *ZoneUtilityBlocker `json:"blocker,omitempty"`
+	Tile         int                 `json:"tile"`
+	Reason       string              `json:"reason"`
+	LandValue    float64             `json:"landValue"`
+	LastCheck    string              `json:"lastCheck,omitempty"`
+	CheckedMonth int                 `json:"checkedMonth,omitempty"`
 }
 type ZoneAnalysis struct {
 	Demand  ZoneDemand   `json:"demand"`
@@ -331,7 +361,11 @@ func AnalyzeZones(w *World, a *Analysis) *ZoneAnalysis {
 		default:
 			reason = "Demand exists, but development is unapproved. Advance a month for the jobs/goods and projected utility-capacity check."
 		}
-		out.Parcels = append(out.Parcels, ZoneParcel{i, reason, zoneLandValue(w, a, i), t.ZoneHold, t.ZoneChecked})
+		var blocker *ZoneUtilityBlocker
+		if b, ok := w.ZoneBlockers[i]; ok {
+			blocker = &b
+		}
+		out.Parcels = append(out.Parcels, ZoneParcel{Tile: i, Reason: reason, LandValue: zoneLandValue(w, a, i), LastCheck: t.ZoneHold, CheckedMonth: t.ZoneChecked, Blocker: blocker})
 	})
 	if len(out.Parcels) == 0 {
 		return nil
@@ -341,7 +375,7 @@ func AnalyzeZones(w *World, a *Analysis) *ZoneAnalysis {
 
 // Projections include all committed construction and protect every currently
 // operational building. They never reserve real jobs, residents or utility stock.
-func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, string) {
+func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, string, *ZoneUtilityBlocker) {
 	probe := w.Clone()
 	probe.ForEachActiveTile(func(i int, t *Tile) {
 		next := t.ZoneTarget
@@ -371,16 +405,18 @@ func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, s
 	st := p.Status[at]
 	if st == nil || !st.Active {
 		if st != nil {
-			return nil, nil, fmt.Sprintf("Projected utilities: %s Power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed.", st.Reason, st.PowerDelivered, st.PowerDemand, st.WaterDelivered, st.WaterDemand, st.SewageTreated, st.SewageDemand)
+			return nil, nil, fmt.Sprintf("Projected utilities: %s Power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed.", st.Reason, st.PowerDelivered, st.PowerDemand, st.WaterDelivered, st.WaterDemand, st.SewageTreated, st.SewageDemand), zoneUtilityBlocker(at, "parcel", st)
 		}
-		return nil, nil, "Projected building has no supplied road access."
+		return nil, nil, "Projected building has no supplied road access.", zoneUtilityBlocker(at, "parcel", nil)
 	}
 	var failMsg string
+	var blocker *ZoneUtilityBlocker
 	w.ForEachActiveTile(func(i int, t *Tile) {
 		if failMsg != "" || t.ZoneBuild == 0 {
 			return
 		}
 		if status := p.Status[i]; status == nil || !status.Active {
+			blocker = zoneUtilityBlocker(i, "committed", status)
 			if status != nil {
 				failMsg = fmt.Sprintf("Projected utilities cannot support committed construction at (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%w.Size, i/w.Size, status.PowerDelivered, status.PowerDemand, status.WaterDelivered, status.WaterDemand, status.SewageTreated, status.SewageDemand)
 			} else {
@@ -389,7 +425,7 @@ func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, s
 		}
 	})
 	if failMsg != "" {
-		return nil, nil, failMsg
+		return nil, nil, failMsg, blocker
 	}
 	w.ForEachActiveTile(func(i int, t *Tile) {
 		if failMsg != "" {
@@ -399,16 +435,18 @@ func zoneProjection(w *World, a *Analysis, at, target int) (*World, *Analysis, s
 		if old != nil && old.Active && !t.Abandoned {
 			now := p.Status[i]
 			if now == nil {
+				blocker = zoneUtilityBlocker(i, "protected", nil)
 				failMsg = fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d).", i%w.Size, i/w.Size)
 			} else if !now.Active {
+				blocker = zoneUtilityBlocker(i, "protected", now)
 				failMsg = fmt.Sprintf("Projected utilities would interrupt operational building (%d, %d): power %.2f/%.2f, water %.2f/%.2f, sewer %.2f/%.2f delivered/needed. Upgrade supply/mains first.", i%w.Size, i/w.Size, now.PowerDelivered, now.PowerDemand, now.WaterDelivered, now.WaterDemand, now.SewageTreated, now.SewageDemand)
 			}
 		}
 	})
 	if failMsg != "" {
-		return nil, nil, failMsg
+		return nil, nil, failMsg, blocker
 	}
-	return probe, p, ""
+	return probe, p, "", nil
 }
 func zoneAccessReason(probe *World, p *Analysis, i int) string {
 	t := probe.TileAt(i)
@@ -536,6 +574,7 @@ func StepZones(w *World) *ZoneReport {
 		}
 		if reason != "" {
 			t.ZoneHold = reason
+			delete(w.ZoneBlockers, i)
 			t.ZoneChecked = w.Month
 			if t.Abandoned {
 				t.ZoneAge = 0
@@ -547,11 +586,18 @@ func StepZones(w *World) *ZoneReport {
 		}
 		checks++
 		w.ZoneCursor = (i + 1) % w.CellCount()
-		probe, p, reason := zoneProjection(w, a, i, target)
+		probe, p, reason, blocker := zoneProjection(w, a, i, target)
 		if reason == "" {
 			reason = zoneAccessReason(probe, p, i)
 		}
 		t.ZoneChecked = w.Month
+		delete(w.ZoneBlockers, i)
+		if blocker != nil {
+			if w.ZoneBlockers == nil {
+				w.ZoneBlockers = map[int]ZoneUtilityBlocker{}
+			}
+			w.ZoneBlockers[i] = *blocker
+		}
 		t.ZoneHold = reason
 		if reason != "" {
 			if t.Abandoned {
@@ -605,6 +651,24 @@ func StepZones(w *World) *ZoneReport {
 	return r
 }
 func validateZoning(w *World) error {
+	if len(w.ZoneBlockers) > w.CellCount() {
+		return fmt.Errorf("too many development utility holds")
+	}
+	for i, b := range w.ZoneBlockers {
+		if !w.validTile(i) || !w.validTile(b.Tile) {
+			return fmt.Errorf("invalid development utility location")
+		}
+		t := w.TileAt(i)
+		if t.Zone == "" || t.ZoneHold == "" || (b.Scope != "parcel" && b.Scope != "committed" && b.Scope != "protected") || (b.Scope == "parcel" && b.Tile != i) {
+			return fmt.Errorf("invalid development utility hold")
+		}
+		for _, v := range []float64{b.PowerDelivered, b.PowerDemand, b.WaterDelivered, b.WaterDemand, b.SewageTreated, b.SewageDemand} {
+			if !finite(v) || v < 0 || v > 1e12 {
+				return fmt.Errorf("invalid projected utility amounts")
+			}
+		}
+	}
+
 	if r := w.Last.Zones; r != nil {
 		if r.Started < 0 || r.Started > 4 || r.Completed < 0 || r.Completed > 12 || r.Upgraded < 0 || r.Upgraded > 12 || r.Abandoned < 0 || r.Abandoned > w.CellCount() || r.Recovered < 0 || r.Recovered > 12 || !finite(r.PrivateInvestment) || r.PrivateInvestment < 0 || r.PrivateInvestment > 1e12 || len(r.Events) > 120 {
 			return fmt.Errorf("invalid zoning report")

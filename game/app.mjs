@@ -647,6 +647,11 @@ function trafficInspector(i) {
   const capacity=b?.capacity??(TOOLS[t.road].trafficCapacity||0)*factor,reserved=b?.reserved??(TOOLS[t.road].transitCapacity||0)*factor;
   return `<br><b>Road traffic · monthly</b><br>Capacity: ${trafficFmt(capacity)} general + ${trafficFmt(reserved)} public-only units<br>Last demand: ${trafficFmt(b?.demand.cars)} cars / ${trafficFmt(b?.demand.public)} bus+tram / ${trafficFmt(b?.demand.freight)} lorry passes<br>Queued: ${trafficFmt(b?.queue.cars)} / ${trafficFmt(b?.queue.public)} / ${trafficFmt(b?.queue.freight)} passes${b?.months?' · '+b.months+' month(s)':''}<br>Added model time/cell: car ${trafficFmt(b?.carDelay)}, public ${trafficFmt(b?.publicDelay)}, lorry ${trafficFmt(b?.freightDelay)} min${b?.jammed?'<br><span class="warning-text">JAM: add an alternative route, improve capacity, or shift demand to protected transit/freight rail.</span>':''}`;
 }
+function zoneUtilityMarkup(p) {
+ const b=p.blocker;if(!b)return '';
+ const scope={parcel:'Proposed parcel lacks service',committed:'Committed construction lacks service',protected:'Existing building would lose service'}[b.scope]||'Projected service hold';
+ return `<div class="ledger zone-utility-hold"><b>${scope} · check M${p.checkedMonth||0}</b><br><button data-incident="${p.tile}">Parcel (${p.tile%SIZE}, ${Math.floor(p.tile/SIZE)})</button> <button data-incident="${b.tile}">Affected site (${b.tile%SIZE}, ${Math.floor(b.tile/SIZE)})</button><br>Projected delivered / needed: power ${foodFmt(b.powerDelivered)} / ${foodFmt(b.powerDemand)}, water ${foodFmt(b.waterDelivered)} / ${foodFmt(b.waterDemand)}, sewer ${foodFmt(b.sewageTreated)} / ${foodFmt(b.sewageDemand)}.</div>`;
+}
 function zoningPanel() {
   const z=analysis.zones,r=world.last.zones;
   let text='<h3>Private development · R / C / I</h3><p class="description">Paint Residential, Commercial or Industrial zones in Zoning. A zone is permission, not a completed building. Demand is additional building-level capacity after committed construction. Developers fund buildings; the city pays $2/tile for zoning and the prototype’s ongoing building upkeep.</p>';
@@ -656,6 +661,8 @@ function zoningPanel() {
   eachActiveTile(world, t => { if (t.zoneBuild) pending++; if (t.abandoned) abandoned++; });
   text+=metric('Under construction / abandoned',`${pending} / ${abandoned}`);
   if(r)text+=metric('Completed / upgraded / recovered · last month',`${r.completed} / ${r.upgraded} / ${r.recovered}`)+metric('Private construction value · last month','$'+fmt(r.privateInvestment));
+  const held=z.parcels.filter(p=>p.blocker);
+  if(held.length)text+=`<section class="zone-utility-holds"><h3>Projected utility holds (${held.length})</h3><p class="description">Last monthly checks, including protection of existing buildings. Repair supply or mains, then advance to the parcel's next check. Affected sites are projected service shortfalls, not exact pipe/cable bottlenecks; changes while paused do not rerun approval.</p>${held.slice(0,12).map(zoneUtilityMarkup).join('')}${held.length>12?`<p class="description">Showing 12 of ${held.length}; inspect other held parcels on the map.</p>`:''}</section>`;
   text+='<p class="description">Construction takes two supported months after approval. At most four starts and twelve projected-capacity checks/month; checks rotate fairly between parcels. Density 2 needs 80 residents and six operational months; housing needs 80% occupancy, housing/commerce need land value 60. Density 3 also needs 200 residents, a clinic and a school with at least 50% funding/staffing and students last month; industry needs advanced manufacturing. Upgrades expand jobs, housing, output, utility use, upkeep and industrial pollution. Six unsupported months abandon an empty home/business; restoring support for two development checks recovers it. Occupied homes are never erased by abandonment.</p>';
   text+='<details data-disclosure="zone-parcels"><summary>Parcel examples · inspect any zone on the map</summary>'+z.parcels.slice(0,12).map(p=>`<div class="ledger"><button data-incident="${p.tile}">${escHtml(tileAt(world, p.tile).zone)} (${p.tile%SIZE}, ${Math.floor(p.tile/SIZE)})</button><br>${escHtml(p.reason)}${p.lastCheck?`<br>Last check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}</div>`).join('')+(z.parcels.length>12?`<p class="description">${z.parcels.length-12} more parcels are inspectable on the map.</p>`:'')+'</details>';
   return text;
@@ -663,7 +670,7 @@ function zoningPanel() {
 function zoningInspector(anchor) {
   const t=tileAt(world, anchor),p=analysis.zones?.parcels.find(p=>p.tile===anchor);
   if(!t.zone) return t.level?`<br>Existing building density: ${t.level}; unzoned, so no automatic redevelopment.`:'';
-  return `<br><b>${escHtml(t.zone)} zone · density limit ${t.density}</b><br>Building density: ${t.level||'not built'}${t.zoneBuild?` · construction target ${t.zoneTarget}, ${t.zoneBuild} supported month(s) left`:''}<br>${escHtml(p?.reason||'Awaiting development check.')}<br>Land value: ${fmt(p?.landValue||0)}/100 · operational age ${t.zoneAge||0} months · unsupported streak ${t.zoneStress||0}/6${p?.lastCheck&&!p.reason.includes(p.lastCheck)?`<br>Last monthly check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}`;
+  return `<br><b>${escHtml(t.zone)} zone · density limit ${t.density}</b><br>Building density: ${t.level||'not built'}${t.zoneBuild?` · construction target ${t.zoneTarget}, ${t.zoneBuild} supported month(s) left`:''}<br>${escHtml(p?.reason||'Awaiting development check.')}<br>Land value: ${fmt(p?.landValue||0)}/100 · operational age ${t.zoneAge||0} months · unsupported streak ${t.zoneStress||0}/6${p?.lastCheck&&!p.reason.includes(p.lastCheck)?`<br>Last monthly check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}${p?.blocker?zoneUtilityMarkup(p):''}`;
 }
 function goodsLocation(i,kind) {
   const border=i%SIZE===0||i%SIZE===SIZE-1||Math.floor(i/SIZE)===0||Math.floor(i/SIZE)===SIZE-1;
@@ -1287,14 +1294,7 @@ function renderPanel() {
   document.querySelectorAll('[data-traffic-order]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficOrder,true));
   document.querySelectorAll('[data-traffic-tile]').forEach(b=>b.onclick=()=>{setTool('inspect');selected=Number(b.dataset.trafficTile);camera={x:selected%SIZE+.5,y:Math.floor(selected/SIZE)+.5};$('overlay').value='traffic';userOverlay='traffic';autoOverlayActive=false;renderOverlayLegend();focusInspector();});
   document.querySelectorAll('details[data-disclosure]').forEach(d=>{d.open=openDisclosures.has(d.dataset.disclosure);});
-  document.querySelectorAll('[data-incident]').forEach(button => {
-    button.onclick = () => {
-      setTool('inspect');
-      selected = Number(button.dataset.incident);
-      camera = { x: selected % SIZE + 0.5, y: Math.floor(selected / SIZE) + 0.5 };
-      focusInspector();
-    };
-  });
+  bindIncidentButtons();
   document.querySelectorAll('[data-utility-point]').forEach(button => {
     button.onclick = () => {
       selected = Number(button.dataset.utilityPoint);
@@ -1304,6 +1304,17 @@ function renderPanel() {
       userOverlay = button.dataset.utilityLayer;
       autoOverlayActive = false;
       renderOverlayLegend();
+      focusInspector();
+    };
+  });
+}
+
+function bindIncidentButtons() {
+  document.querySelectorAll('[data-incident]').forEach(button => {
+    button.onclick = () => {
+      setTool('inspect');
+      selected = Number(button.dataset.incident);
+      camera = { x: selected % SIZE + 0.5, y: Math.floor(selected / SIZE) + 0.5 };
       focusInspector();
     };
   });
@@ -1537,6 +1548,7 @@ function renderInspector() {
     ((t.building === 'expo' || t.building === 'concert') && s?.active ? `<div class="inline-actions">${bookedEv ? `<button disabled>Booked for M${world.month + 1}</button><button id="insp-cancel-event">Cancel (50% refund)</button>` : `<button id="insp-book-event">Schedule ${t.building} ($${eventCost})</button>`}</div>` : '');
   document.querySelectorAll('[data-traffic-fleet]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficFleet));
   document.querySelectorAll('[data-traffic-order]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficOrder,true));
+  bindIncidentButtons();
   document.querySelectorAll('[data-arrival-route]').forEach(b=>b.onclick=()=>{
     const home=Number(b.dataset.arrivalRoute),journey=world.last.immigration?.journeys.find(j=>j.home===home);if(!journey)return;
     const wasShown=arrivalPreview?.home===home&&arrivalPreview.revision===runtime.revision&&arrivalPreview.instance===runtime.instance;
