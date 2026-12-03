@@ -42,3 +42,10 @@ All grievance, event, labor, damage and recovery state runs in the Go backend an
 
 - **Labor dashboard (`labor.go`):** Reconciles total population into working-age (labor force + not in labor force), students, and retired; reports employed, unemployed seeking work, explicit unemployment rate (`unemployed ÷ labor force`), participation rate, vacancies, skill-mismatch vacancies, and sector-by-sector employment reconciled strictly with actual allocated workers.
 - **Resentment & unrest escalation:** Tracks attributable grievances (Unemployment, Food shortage, Utility failure, High taxes, Severe pollution, Crime & safety), escalating through `calm → grievances → protest → strike → riot` with visible map markers, fiscal/fire impacts mitigated by policing, and Workforce Training + Targeted Citizen Relief policies alongside root-cause recovery. Detailed household wages, rent markets and transit-blockading strikes remain future expansion.
+
+
+## Agricultural production coupling (2026-12-03)
+
+Farm output now consumes the same beginning-of-month agriculture allocation used by the labor model. Destination components share their agriculture staffing fraction across farms; these pooled fractional credits reconcile with sector employment, without adding a second set of commuter trips. New arrivals work from the following month, and final labor totals may change after population updates. The completed farm inspection reports the historical staffing share and resulting crop. Zero allocated agricultural workers means zero harvest.
+
+This is the first production staffing coupling: factory output, food-store handling and research still follow their existing service rules. Exact individual worker assignments, live next-month staffing forecasts and comprehensive facility staffing remain unfinished. Full native/race tests and browser regressions passed; an independent UI-only player verified road isolation, metro worker access, road recovery and saved staffing records, with no confirmed farming correctness failures. See the food checkpoint for evidence limits and remaining usability findings.
