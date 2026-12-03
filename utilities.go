@@ -704,13 +704,6 @@ func solveUtilityConduits(w *World, field string, producers []supply, consumers 
 	out.used = amounts(workspace.conduits)
 	return out
 }
-func sumValues(m map[int]float64) float64 {
-	n := 0.0
-	for _, v := range m {
-		n += v
-	}
-	return n
-}
 func combineUsage(a, b map[int]float64) map[int]float64 {
 	if len(b) == 0 {
 		return a
@@ -934,31 +927,33 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 		}
 	}
 	r := &out.Report
-	r.Power.Delivered = sumValues(power.delivered)
-	r.Power.Charged = sumValues(powerCharge.delivered)
+	// Aggregate through the existing deterministic consumer/storage lists.
+	// Map iteration makes floating totals vary across otherwise identical runs.
 	for _, g := range generators {
 		r.Power.Available += g.amount
 		r.Power.Generated += power.supplied[g.i] + powerCharge.supplied[g.i]
 	}
 	for _, c := range consumers {
+		r.Power.Delivered += power.delivered[c.i]
 		r.Power.Demand += c.amount
 	}
 	for _, s := range batteries {
+		r.Power.Charged += powerCharge.delivered[s.i]
 		r.Power.Discharged += power.supplied[s.i]
 		r.Power.Stored += s.stored
 		r.Power.StorageCapacity += 24
 		out.BatteryChanges = append(out.BatteryChanges, Change{s.i, powerCharge.delivered[s.i] - power.supplied[s.i]})
 	}
-	r.Water.Delivered = sumValues(water.delivered)
-	r.Water.Charged = sumValues(waterCharge.delivered)
 	for _, p := range pumps {
 		r.Water.Available += p.amount
 		r.Water.Pumped += water.supplied[p.i] + waterCharge.supplied[p.i]
 	}
 	for _, c := range waterDemand {
+		r.Water.Delivered += water.delivered[c.i]
 		r.Water.Demand += c.amount
 	}
 	for _, s := range tanks {
+		r.Water.Charged += waterCharge.delivered[s.i]
 		r.Water.Discharged += water.supplied[s.i]
 		r.Water.Stored += s.stored
 		r.Water.StorageCapacity += 24
@@ -968,9 +963,9 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 		r.Sewage.Capacity += s.amount
 	}
 	for _, c := range sewageDemand {
+		r.Sewage.Treated += sewage.delivered[c.i]
 		r.Sewage.Demand += c.amount
 	}
-	r.Sewage.Treated = sumValues(sewage.delivered)
 	return out
 }
 func AdvanceStorage(w *World, a UtilityAnalysis) {
