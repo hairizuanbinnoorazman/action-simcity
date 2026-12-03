@@ -13,7 +13,7 @@ func TestWorldDimensionsKeepGeometryAndSimulationSeparate(t *testing.T) {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(size)
-			if len(w.Tiles) != size*size || w.CellCount() != size*size {
+			if w.CellCount() != size*size || (!w.IsSparse() && len(w.Tiles) != size*size) || (w.IsSparse() && len(w.Tiles) != 0) {
 				t.Fatal("incorrect world shape")
 			}
 			if w.validTile(-1) || w.validTile(size*size) {
@@ -70,7 +70,7 @@ func TestWorldDimensionsKeepGeometryAndSimulationSeparate(t *testing.T) {
 			}
 			put(t, w, size-2, y-2, "mall")
 			put(t, w, size-2, size-4, "raise")
-			if TileElevation(w.Tiles[(size-4)*size+size-2]) != 1 {
+			if TileElevation(w.TileAt((size-4)*size+size-2)) != 1 {
 				t.Fatal("deep terrain edit used default stride")
 			}
 			if AnchorIndex(w, (y-1)*size+size-1) != (y-2)*size+size-2 {
@@ -84,11 +84,19 @@ func TestWorldDimensionsKeepGeometryAndSimulationSeparate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restored.Size != size || !reflect.DeepEqual(restored.Tiles, w.Tiles) {
+			if restored.Size != size {
 				t.Fatal("save changed world geometry")
 			}
+			if !w.IsSparse() && !reflect.DeepEqual(restored.Tiles, w.Tiles) {
+				t.Fatal("save changed world geometry")
+			}
+			if w.IsSparse() {
+				if !restored.IsSparse() || restored.TileAt(home) != w.TileAt(home) || restored.TileAt((size-4)*size+size-2) != w.TileAt((size-4)*size+size-2) {
+					t.Fatal("sparse save changed world geometry")
+				}
+			}
 			a = Analyze(restored)
-			if len(a.RoadLabels) != size*size || len(a.Lines) != 1 {
+			if (!restored.IsSparse() && len(a.RoadLabels) != size*size) || (restored.IsSparse() && a.RoadLabel(y*size+size-15) < 0) || len(a.Lines) != 1 {
 				t.Fatal("restored routing dimensions changed")
 			}
 		})

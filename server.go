@@ -305,7 +305,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 				if kind == "zone" {
 					front := false
 					for _, nb := range next.Adjacent(p.Y*next.Size + p.X) {
-						if Front(next.Tiles[nb].Road) {
+						if Front(next.TileAt(nb).Road) {
 							front = true
 							break
 						}
@@ -484,7 +484,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 			size = DefaultMapSize
 		}
 		if !supportedMapSize(size) {
-			result = failure("Choose a supported map size (128, 256 or 512).")
+			result = failure("Choose a supported map size (128, 256, 512, 1024, 2048, 4096, 8192 or 16384).")
 			break
 		}
 		next = newWorld(size)
@@ -596,6 +596,7 @@ func (e *Engine) Handler() http.Handler {
 	mux.HandleFunc("POST /api/command", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Vary", "Accept-Encoding")
 		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			http.Error(w, "JSON commands required", 415)
 			return

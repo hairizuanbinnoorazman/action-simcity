@@ -17,18 +17,71 @@ const TOOLS = catalog.tools;
 let SIZE = initial.world.size;
 const GROUPS = Object.fromEntries((catalog.groupOrder || Object.keys(catalog.groups)).map(k => [k, catalog.groups[k]]));
 const GROUP_LABELS = { Districts:'Zoning', 'Direct build':'Direct build (legacy)', Rail: 'Rail & Bus', 'Air & Sea': 'Air, Sea & Space' };
-const at = (w, x, y) => (x >= 0 && y >= 0 && x < w.size && y < w.size ? w.tiles[y * w.size + x] : null);
+const DEFAULT_LAND = Object.freeze({ terrain: 'land' });
+const DEFAULT_WATER = Object.freeze({ terrain: 'water', elevation: -1 });
+function defaultTileAt(size, x, y) {
+  const s = size / 128;
+  const wave = Math.sin(y / 12) * 5;
+  return (x > 94 * s + wave && x < 102 * s + wave) ? DEFAULT_WATER : DEFAULT_LAND;
+}
+function hydrateWorld(w) {
+  if (!Array.isArray(w.tiles) || w.tiles.length === 0) {
+    const entries = Object.entries(w.sparseTiles || {});
+    const map = new Map();
+    for (let k = 0; k < entries.length; k++) {
+      map.set(Number(entries[k][0]), entries[k][1]);
+    }
+    w._sparse = map;
+  } else {
+    w._sparse = null;
+  }
+  return w;
+}
+function tileAt(w, i) {
+  if (i < 0 || i >= w.size * w.size) return null;
+  if (w._sparse) {
+    const t = w._sparse.get(i);
+    if (t !== undefined) return t;
+    return defaultTileAt(w.size, i % w.size, Math.floor(i / w.size));
+  }
+  return w.tiles[i];
+}
+const at = (w, x, y) => (x >= 0 && y >= 0 && x < w.size && y < w.size ? tileAt(w, y * w.size + x) : null);
+function eachActiveTile(w, fn) {
+  if (w._sparse) {
+    for (const [i, t] of w._sparse) fn(t, i);
+  } else if (w.tiles) {
+    for (let i = 0; i < w.tiles.length; i++) fn(w.tiles[i], i);
+  }
+}
+function someActiveTile(w, pred) {
+  if (w._sparse) {
+    for (const [i, t] of w._sparse) if (pred(t, i)) return true;
+    return false;
+  }
+  return Boolean(w.tiles && w.tiles.some(pred));
+}
+function filterActiveTiles(w, pred) {
+  const out = [];
+  eachActiveTile(w, (t, i) => { if (pred(t, i)) out.push({ t, i }); });
+  return out;
+}
 const footprintOf = kind => {
   const fp = TOOLS[kind]?.footprint;
   return fp && fp.length === 2 ? [Math.max(1,fp[0]),Math.max(1,fp[1])] : [1, 1];
 };
 const anchorOf = (w, i) => {
-  const t = w.tiles[i];
+  const t = tileAt(w, i);
   return t && t.partOf > 0 ? t.partOf - 1 : i;
 };
 const tileElevation = t => (t.terrain === 'water' && !t.elevation ? -1 : t.elevation || 0);
 function utilityLevel(t, field) {
   return ((t.u || 0) >> ({ cable: 0, pipe: 2, sewer: 4 }[field])) & 3;
+}
+function roadLabelAt(a, i) {
+  if (a.roadLabels?.length) return a.roadLabels[i];
+  const v = a._sparseRoadLabels?.get(i);
+  return v === undefined ? -1 : v;
 }
 function hydrate(a) {
   a.status = new Map(Object.entries(a.status || {}).map(([k, v]) => [Number(k), v]));
@@ -39,18 +92,21 @@ function hydrate(a) {
   if (a.pollution) {
     a.pollution.tiles = new Map(Object.entries(a.pollution.tiles || {}).map(([k, v]) => [Number(k), v]));
   }
+  a._sparseRoadLabels = a.sparseRoadLabels ? new Map(Object.entries(a.sparseRoadLabels).map(([k, v]) => [Number(k), v])) : null;
   return a;
 }
 
 const $ = id => document.getElementById(id);
 const canvas = $('map'), ctx = canvas.getContext('2d'), mini = $('minimap'), mc = mini.getContext('2d');
+const MAX_OVERVIEW_PX = 512;
+const overviewDim = (size = SIZE) => Math.min(size, MAX_OVERVIEW_PX);
 const miniCache = document.createElement('canvas');
 miniCache.width = 150;
 miniCache.height = 150;
 const mcc = miniCache.getContext('2d');
 const overviewCache = document.createElement('canvas');
-overviewCache.width = SIZE;
-overviewCache.height = SIZE;
+overviewCache.width = overviewDim(SIZE);
+overviewCache.height = overviewDim(SIZE);
 const occ = overviewCache.getContext('2d');
 let overviewKey = '';
 const colorU32Cache = new Map();
@@ -74,7 +130,7 @@ function blendU32(base, overlayHex, alpha) {
   return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
 }
 
-let world = initial.world;
+let world = hydrateWorld(initial.world);
 let analysis = hydrate(initial.analysis);
 let runtime = initial.runtime;
 let connected = true, pendingCount = 0, commandQueue = Promise.resolve(), syncing = false;
@@ -102,8 +158,10 @@ function connectionStatus() {
 
 function syncMapDimensions() {
   document.body.dataset.mapSize=String(SIZE);
-  mini.width=mini.height=miniCache.width=miniCache.height=Math.max(150,SIZE);
-  overviewCache.width=overviewCache.height=SIZE;
+  const ov = overviewDim(SIZE);
+  const miniDim = Math.min(MAX_OVERVIEW_PX, Math.max(150, SIZE));
+  mini.width=mini.height=miniCache.width=miniCache.height=miniDim;
+  overviewCache.width=overviewCache.height=ov;
   overviewKey='';
   $('coordinate-range').textContent=`(0–${SIZE-1})`;
   $('map-dimensions').textContent=`${SIZE} × ${SIZE}`;
@@ -122,7 +180,7 @@ function applyState(state) {
   if (state.runtime.revision < runtime.revision) return;
   const changedMonth = state.world.month !== world.month;
   const changedSize=state.world.size!==world.size;
-  world = state.world;
+  world = hydrateWorld(state.world);
   if(changedSize) {
     SIZE=world.size;selected=null;hover=null;drag=null;lastCell=null;focusedLine=null;
     arrivalPreview=null;commutePreview=null;previewRoute=null;draftInputs.clear();
@@ -138,7 +196,7 @@ function applyState(state) {
   refresh();
   connectionStatus();
   if (runtime.error) toast(runtime.error);
-  else if (changedMonth && world.tiles.some(t => t.fire > 0)) {
+  else if (changedMonth && someActiveTile(world, t => t.fire > 0)) {
     toast('FIRE: open City care or inspect the burning home.');
   } else if (changedMonth && world.unrestStage === 'riot') {
     toast('CIVIL UNREST: open City care to inspect grievances and restore stability.');
@@ -533,10 +591,10 @@ function barRow(label, value, detail, warnAt = 30, dangerAt = 60) {
   return `<div class="bar-row"><div class="bar-head"><span>${label}</span><b>${detail}</b></div><div class="bar-track"><div class="bar-fill ${cls}" style="width:${Math.min(100, Math.max(0, value))}%"></div></div></div>`;
 }
 function objectives() {
-  const active = t => world.tiles.some((c, i) => c.building === t && analysis.status.get(i)?.active);
+  const active = t => someActiveTile(world, (c, i) => c.building === t && analysis.status.get(i)?.active);
   const activeOutput = field => [...analysis.status.values()].some(s => s.active && s[field] > 0);
   const essentialServices = ['powerOutput', 'waterOutput', 'sewageOutput'].every(activeOutput);
-  const startLabel = analysis.roadLabels?.[(SIZE/2) * SIZE + 20];
+  const startLabel = roadLabelAt(analysis, (SIZE/2) * SIZE + 20);
   const startRoadCount = startLabel >= 0 && analysis.groups?.[startLabel] ? analysis.groups[startLabel].cells.length : 0;
   return [
     [startRoadCount > 21, 'Extend the starting road', `Drag from the road at (20, ${SIZE/2}).`],
@@ -551,10 +609,10 @@ function objectives() {
   ];
 }
 function facilityIssues(kinds) {
-  const issues = [...analysis.status].filter(([i, status]) => kinds.includes(world.tiles[i].building) && !status.active);
+  const issues = [...analysis.status].filter(([i, status]) => kinds.includes(tileAt(world, i).building) && !status.active);
   if (!issues.length) return '';
   return '<div class="alert"><b>Facilities needing connections · live</b><br>' + issues.map(([i, status]) =>
-    `<button data-incident="${i}">${escHtml(TOOLS[world.tiles[i].building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(status.reason)}`
+    `<button data-incident="${i}">${escHtml(TOOLS[tileAt(world, i).building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(status.reason)}`
   ).join('<br>') + '</div>';
 }
 const trafficUnits=v=>(v?.cars||0)+2*(v?.public||0)+3*(v?.freight||0);
@@ -580,7 +638,7 @@ function trafficPanel() {
   return text;
 }
 function trafficInspector(i) {
-  const t=world.tiles[i];if(!t.road)return '';
+  const t=tileAt(world, i);if(!t.road)return '';
   const b=analysis.traffic?.roads?.[i],factor=isLevelCrossing(t) ? .75 : 1;
   const capacity=b?.capacity??(TOOLS[t.road].trafficCapacity||0)*factor,reserved=b?.reserved??(TOOLS[t.road].transitCapacity||0)*factor;
   return `<br><b>Road traffic · monthly</b><br>Capacity: ${trafficFmt(capacity)} general + ${trafficFmt(reserved)} public-only units<br>Last demand: ${trafficFmt(b?.demand.cars)} cars / ${trafficFmt(b?.demand.public)} bus+tram / ${trafficFmt(b?.demand.freight)} lorry passes<br>Queued: ${trafficFmt(b?.queue.cars)} / ${trafficFmt(b?.queue.public)} / ${trafficFmt(b?.queue.freight)} passes${b?.months?' · '+b.months+' month(s)':''}<br>Added model time/cell: car ${trafficFmt(b?.carDelay)}, public ${trafficFmt(b?.publicDelay)}, lorry ${trafficFmt(b?.freightDelay)} min${b?.jammed?'<br><span class="warning-text">JAM: add an alternative route, improve capacity, or shift demand to protected transit/freight rail.</span>':''}`;
@@ -590,25 +648,26 @@ function zoningPanel() {
   let text='<h3>Private development · R / C / I</h3><p class="description">Paint Residential, Commercial or Industrial zones in Zoning. A zone is permission, not a completed building. Demand is additional building-level capacity after committed construction. Developers fund buildings; the city pays $2/tile for zoning and the prototype’s ongoing building upkeep.</p>';
   if(!z)return text+'<p class="description">No zoned parcels yet. Extend roads, place a Power plant, Water works (includes sewage treatment) and a farm (Food), then paint all three land uses. Direct build (legacy) retains the earlier manual tools.</p>';
   text+=metric('Residential / commercial / industrial demand',`${z.demand.residential} / ${z.demand.commercial} / ${z.demand.industrial}`)+metric('Zoned R / C / I parcels',`${z.counts.residential||0} / ${z.counts.commercial||0} / ${z.counts.industrial||0}`);
-  const pending=world.tiles.filter(t=>t.zoneBuild).length,abandoned=world.tiles.filter(t=>t.abandoned).length;
+  let pending=0,abandoned=0;
+  eachActiveTile(world, t => { if (t.zoneBuild) pending++; if (t.abandoned) abandoned++; });
   text+=metric('Under construction / abandoned',`${pending} / ${abandoned}`);
   if(r)text+=metric('Completed / upgraded / recovered · last month',`${r.completed} / ${r.upgraded} / ${r.recovered}`)+metric('Private construction value · last month','$'+fmt(r.privateInvestment));
   text+='<p class="description">Construction takes two supported months after approval. At most four starts and twelve projected-capacity checks/month; checks rotate fairly between parcels. Density 2 needs 80 residents and six operational months; housing needs 80% occupancy, housing/commerce need land value 60. Density 3 also needs 200 residents, a clinic and a school with at least 50% funding/staffing and students last month; industry needs advanced manufacturing. Upgrades expand jobs, housing, output, utility use, upkeep and industrial pollution. Six unsupported months abandon an empty home/business; restoring support for two development checks recovers it. Occupied homes are never erased by abandonment.</p>';
-  text+='<details data-disclosure="zone-parcels"><summary>Parcel examples · inspect any zone on the map</summary>'+z.parcels.slice(0,12).map(p=>`<div class="ledger"><button data-incident="${p.tile}">${escHtml(world.tiles[p.tile].zone)} (${p.tile%SIZE}, ${Math.floor(p.tile/SIZE)})</button><br>${escHtml(p.reason)}${p.lastCheck?`<br>Last check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}</div>`).join('')+(z.parcels.length>12?`<p class="description">${z.parcels.length-12} more parcels are inspectable on the map.</p>`:'')+'</details>';
+  text+='<details data-disclosure="zone-parcels"><summary>Parcel examples · inspect any zone on the map</summary>'+z.parcels.slice(0,12).map(p=>`<div class="ledger"><button data-incident="${p.tile}">${escHtml(tileAt(world, p.tile).zone)} (${p.tile%SIZE}, ${Math.floor(p.tile/SIZE)})</button><br>${escHtml(p.reason)}${p.lastCheck?`<br>Last check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}</div>`).join('')+(z.parcels.length>12?`<p class="description">${z.parcels.length-12} more parcels are inspectable on the map.</p>`:'')+'</details>';
   return text;
 }
 function zoningInspector(anchor) {
-  const t=world.tiles[anchor],p=analysis.zones?.parcels.find(p=>p.tile===anchor);
+  const t=tileAt(world, anchor),p=analysis.zones?.parcels.find(p=>p.tile===anchor);
   if(!t.zone) return t.level?`<br>Existing building density: ${t.level}; unzoned, so no automatic redevelopment.`:'';
   return `<br><b>${escHtml(t.zone)} zone · density limit ${t.density}</b><br>Building density: ${t.level||'not built'}${t.zoneBuild?` · construction target ${t.zoneTarget}, ${t.zoneBuild} supported month(s) left`:''}<br>${escHtml(p?.reason||'Awaiting development check.')}<br>Land value: ${fmt(p?.landValue||0)}/100 · operational age ${t.zoneAge||0} months · unsupported streak ${t.zoneStress||0}/6${p?.lastCheck&&!p.reason.includes(p.lastCheck)?`<br>Last monthly check M${p.checkedMonth}: ${escHtml(p.lastCheck)}`:''}`;
 }
 function goodsLocation(i,kind) {
   const border=i%SIZE===0||i%SIZE===SIZE-1||Math.floor(i/SIZE)===0||Math.floor(i/SIZE)===SIZE-1;
-  const name=kind==='border'||(!kind&&border)?'Outside road':TOOLS[kind || world.tiles[i].building]?.name || 'Former stock site';
+  const name=kind==='border'||(!kind&&border)?'Outside road':TOOLS[kind || tileAt(world, i)?.building]?.name || 'Former stock site';
   return `${name} (${i%SIZE}, ${Math.floor(i/SIZE)})`;
 }
 function goodsInspector(anchor) {
-  const t=world.tiles[anchor];
+  const t=tileAt(world, anchor);
   if(!['factory','shop','mall','cargoPort','cargoAirport','freightTerminal'].includes(t.building)) return '';
   const stock=(world.goodsStocks||[]).filter(s=>s.origin===anchor).reduce((n,s)=>n+s.amount,0);
   let text=`<br>Located available goods here: ${fmt(stock)}`;
@@ -647,17 +706,18 @@ function goodsPanel() {
 }
 function importsPanel() {
   const gateways=[];
-  for(let i=0;i<world.tiles.length;i++) {
-    const t=world.tiles[i],border=(i%SIZE===0||i%SIZE===SIZE-1||Math.floor(i/SIZE)===0||Math.floor(i/SIZE)===SIZE-1)&&(isLocalFront(t.road)||['highway','ramp'].includes(t.road));
+  eachActiveTile(world, (t, i) => {
+    const border=(i%SIZE===0||i%SIZE===SIZE-1||Math.floor(i/SIZE)===0||Math.floor(i/SIZE)===SIZE-1)&&(isLocalFront(t.road)||['highway','ramp'].includes(t.road));
     if(border || (['cargoPort','cargoAirport'].includes(t.building)&&analysis.status.get(i)?.active)) gateways.push({i,kind:border?'border':t.building});
-  }
+  });
+  gateways.sort((a, b) => a.i - b.i);
   let text='<h3>Import manufactured goods</h3><p class="description">Pay on order. Outside road: $6/good, 2 months, 48/month unloading. Cargo port: $5/good, 3 months, 24/month. Cargo airport: $8/good, 1 month, 12/month. Imports wait if the chosen gateway is unavailable; cancel to refund only undelivered goods. Road delivery to customers needs a connected route.</p>';
   text+=`<div class="form-row"><label for="goods-gateway">Arrival gateway</label><select id="goods-gateway" data-draft-key="goods-gateway">${gateways.map(g=>`<option value="${g.i}">${escHtml(goodsLocation(g.i,g.kind))}</option>`).join('')}</select></div><div class="form-row"><label for="goods-amount">Goods (1–60)</label><input id="goods-amount" data-draft-key="goods-amount" type="number" min="1" max="60" step="1" value="12"></div><button id="order-goods" ${gateways.length?'':'disabled'}>Order goods import</button>`;
   for(const o of [...(world.goodsImports||[])].reverse().slice(0,12)) text+=`<div class="ledger">Import #${o.id} · ${fmt(o.amount)} goods · $${fmt(o.amount*o.unitCost)} paid<br><button data-incident="${o.gateway}">${escHtml(goodsLocation(o.gateway,o.kind))}</button> · ${escHtml(o.status)}${['transit','waiting'].includes(o.status)?` · ${fmt(o.remaining)} not unloaded · due M${o.arrival}<br><button data-cancel-import="${o.id}">Cancel undelivered ($${fmt(o.remaining*o.unitCost)} refund)</button>`:''}</div>`;
   return text;
 }
 function freightPanel() {
-  const terminals = world.tiles.map((t, i) => ({t, i})).filter(({t}) => t.building === 'freightTerminal');
+  const terminals = filterActiveTiles(world, t => t.building === 'freightTerminal');
   const orders = world.freight?.orders || [];
   if (!terminals.length && !orders.length) return '';
   const r = world.last.freight;
@@ -668,7 +728,7 @@ function freightPanel() {
     text += `<div class="ledger"><button data-incident="${i}">Terminal (${i % SIZE}, ${Math.floor(i / SIZE)})</button> · ${fmt(t.cargoGoods || 0)}/48 stored${info ? `<br>${info.factories} factories · ${info.shops} shops · ${info.peers} rail peers<br>${escHtml(info.reason)}` : ''}</div>`;
   }
   for (const o of orders) {
-    const broken = o.path.find(i => world.tiles[i].track !== 'rail');
+    const broken = o.path.find(i => tileAt(world, i).track !== 'rail');
     const receiver = analysis.status.get(o.to);
     const holdReason = broken !== undefined ? `Held: railway interrupted at (${broken % SIZE}, ${Math.floor(broken / SIZE)}).` : !receiver?.active ? `Held: receiving terminal unavailable — ${receiver?.reason || 'missing terminal'}.` : o.blocked ? 'Held: route restored; advance a month to resume.' : '';
     const held = Boolean(holdReason);
@@ -691,7 +751,7 @@ function jobCapacityNote() {
   return `<div id="job-capacity-note" class="${cls}"><b>Jobs now and in the completed month</b><br>Live now: ${fmt(analysis.jobs)} positions. Completed month ${world.month}: ${fmt(report.jobPositions)} positions, ${fmt(report.served)} workers reaching jobs.<br>Construction, funding and utility changes affect live capacity. Employment is recalculated when a month completes. Check City care and tile inspection for current shortages.</div>`;
 }
 function fireAlert() {
-  const fires = world.tiles.map((t, i) => (t.fire ? i : -1)).filter(i => i >= 0);
+  const fires = filterActiveTiles(world, t => t.fire > 0).map(({ i }) => i);
   return fires.length ? `<div class="alert"><b>ACTIVE FIRE</b> ${fires.map(i => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button>`).join(' ')}<br>Connect and fund a staffed fire station before the third unresolved update.</div>` : '';
 }
 function unrestAlert() {
@@ -843,7 +903,7 @@ function renderPanel() {
     if (bad.length) {
       const shown = showAllAttention ? bad : bad.slice(0, 3);
       const toggleBtn = bad.length > 3 ? ` <button id="toggle-attention">${showAllAttention ? 'Show fewer' : `Show all ${bad.length}`}</button>` : '';
-      text += `<div class="alert"><b>${bad.length} building(s) need attention</b>${toggleBtn}<br>${shown.map(([i, s]) => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(TOOLS[world.tiles[i].building]?.name || 'Building')}: ${escHtml(s.reason)}`).join('<br>')}</div>`;
+      text += `<div class="alert"><b>${bad.length} building(s) need attention</b>${toggleBtn}<br>${shown.map(([i, s]) => `<button data-incident="${i}">(${i % SIZE}, ${Math.floor(i / SIZE)})</button> ${escHtml(TOOLS[tileAt(world, i).building]?.name || 'Building')}: ${escHtml(s.reason)}`).join('<br>')}</div>`;
     }
     if (world.food < Math.max(20, analysis.population * 0.36)) {
       text += '<div class="alert">Food reserves are low. Add connected farms before expanding housing or sending aid.</div>';
@@ -868,9 +928,9 @@ function renderPanel() {
     const labor = world.last.labor || analysis.labor;
     let text = '<span class="eyebrow">INFRASTRUCTURE, LABOR & ENVIRONMENT</span><h2>Keep the city working.</h2><p class="description">Live utility & pollution exposure are modeled previews. Civic staffing, labor employment and unrest show the last completed month.</p>';
     text += fireAlert() + unrestAlert() + jobCapacityNote();
-    const failedCivic = [...analysis.status].filter(([i, s]) => ['school', 'police', 'fire'].includes(world.tiles[i].building) && !s.active);
+    const failedCivic = [...analysis.status].filter(([i, s]) => ['school', 'police', 'fire'].includes(tileAt(world, i).building) && !s.active);
     if (failedCivic.length) {
-      text += `<div class="alert"><b>LIVE SERVICE OUTAGE</b><br>${failedCivic.map(([i]) => `${escHtml(TOOLS[world.tiles[i].building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})`).join(', ')} lacks road access or utility delivery.</div>`;
+      text += `<div class="alert"><b>LIVE SERVICE OUTAGE</b><br>${failedCivic.map(([i]) => `${escHtml(TOOLS[tileAt(world, i).building].name)} (${i % SIZE}, ${Math.floor(i / SIZE)})`).join(', ')} lacks road access or utility delivery.</div>`;
     }
     const recentFire = world.incidents.toReversed().find(i => i.type === 'fire' && i.month >= world.month - 2);
     if (recentFire) {
@@ -948,7 +1008,7 @@ function renderPanel() {
       const totals = field === 'cable' ? u.power : field === 'pipe' ? u.water : { demand: u.sewage.demand, delivered: u.sewage.treated };
       if (totals.demand > totals.delivered + 1e-6) {
         const points = [...analysis.utilities.networkUsage[field]].filter(([i, n]) => {
-          const level = utilityLevel(world.tiles[i], field);
+          const level = utilityLevel(tileAt(world, i), field);
           const cap = field === 'cable' ? (level === 1 ? 24 : 120) : (level === 1 ? 12 : 60);
           return level && n >= cap - 1e-6;
         }).slice(0, 3);
@@ -1044,7 +1104,7 @@ function renderPanel() {
     }
 
     text += facilityIssues(['hotel', 'mall', 'expo', 'concert', 'landmark', 'marina', 'passengerPort', 'cargoPort', 'airport', 'cargoAirport', 'privateJet']);
-    const venues = world.tiles.map((t, i) => ({ t, i })).filter(({ t, i }) => (t.building === 'expo' || t.building === 'concert') && analysis.status.get(i)?.active);
+    const venues = filterActiveTiles(world, (t, i) => (t.building === 'expo' || t.building === 'concert') && analysis.status.get(i)?.active);
     text += '<h3>Event calendar</h3>';
     if (venues.length) {
       text += venues.map(({ t, i }) => {
@@ -1165,7 +1225,7 @@ function renderPanel() {
     document.querySelectorAll('[data-cancel-import]').forEach(b=>b.onclick=()=>sendCommand('cancel_goods_import',{value:Number(b.dataset.cancelImport)}).then(r=>toast(r.reason)));
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, ${SIZE/2})</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on clear land beside a connected local road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. In <b>City guide</b>, expand <b>Stop order</b> to move stops earlier/later and compare round-trip time and headway. Services travel back along the reverse order. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>${SIZE} × ${SIZE} total square-grid cells. Choose the next city’s map size beside New (128, 256, or 512 × 512). Rendering uses automatic zoom-level granularity (High/Medium/Low) while the Go simulation remains authoritative and conserved. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain unfinished requirements.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, ${SIZE/2})</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on clear land beside a connected local road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. In <b>City guide</b>, expand <b>Stop order</b> to move stops earlier/later and compare round-trip time and headway. Services travel back along the reverse order. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>${SIZE} × ${SIZE} total square-grid cells. Choose the next city’s map size beside New (128 × 128 up to 16384 × 16384; maps ≥ 1024 use sparse 32×32 chunks). Rendering uses automatic zoom-level granularity (High/Medium/Low) while the Go simulation remains authoritative and conserved. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain unfinished requirements.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1316,8 +1376,8 @@ function renderInspector() {
     return;
   }
   const anchor = anchorOf(world, selected);
-  const t = world.tiles[anchor];
-  const rawTile = world.tiles[selected];
+  const t = tileAt(world, anchor);
+  const rawTile = tileAt(world, selected);
   const s = analysis.status.get(anchor);
   const isBridge = rawTile.terrain === 'water' && (rawTile.road || (rawTile.track && rawTile.track !== 'metro'));
   const baseName = t.building ? TOOLS[t.building].name : rawTile.road ? TOOLS[rawTile.road].name : rawTile.track ? TOOLS[rawTile.track].name : rawTile.surface ? ({ trees: 'Planted woodland', plaza: 'Public plaza', pond: 'Decorative pond (non-navigable)' }[rawTile.surface] || rawTile.surface) : rawTile.terrain === 'water' ? 'Navigable river / canal' : 'Open land';
@@ -1544,7 +1604,8 @@ canvas.onpointerleave = () => { hover = null; updateToolInfo(); };
 function minZoomLevel(r=canvas.getBoundingClientRect()) {
   if (SIZE <= 128) return 5;
   const fit = Math.min(r.width || 800, r.height || 600) / SIZE * 0.92;
-  return Math.max(1.0, Math.min(5, fit));
+  const floor = SIZE >= 1024 ? 0.03 : 1.0;
+  return Math.max(floor, Math.min(5, fit));
 }
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
@@ -1675,7 +1736,7 @@ function drawChart() {
 }
 
 function baseTileColorHex(t) {
-  const anchor = t.partOf ? world.tiles[t.partOf - 1] : t;
+  const anchor = t.partOf ? tileAt(world, t.partOf - 1) : t;
   if (anchor.building) return t.abandoned ? '#777f7d' : (TOOLS[anchor.building]?.color || '#b8c4a6');
   if (t.road) return t.road === 'sharedPath' ? '#95c488' : t.road === 'highway' ? '#485565' : '#3f4b46';
   if (t.track) return TOOLS[t.track]?.color || '#e8b56a';
@@ -1688,24 +1749,101 @@ function baseTileColorHex(t) {
   return '#7f9872';
 }
 
-// Fast pixel-buffer minimap & overview renderer (~1–2 ms even for 512x512 = 262,144 cells!).
+function tileOverviewPriority(t) {
+  if (t.fire) return 5;
+  if (t.building || t.partOf) return 4;
+  if (t.road || t.track) return 3;
+  if (t.zone || t.surface) return 2;
+  return 1;
+}
+
+function fillSparseOverviewBackground(buf, ov, landDef, waterDef) {
+  const scale = SIZE / ov;
+  const s = SIZE / 128;
+  for (let oy = 0; oy < ov; oy++) {
+    const wy = oy * scale + scale * 0.5;
+    const wave = Math.sin(wy / 12) * 5;
+    const w0 = Math.max(0, Math.floor((94 * s + wave) / scale));
+    const w1 = Math.min(ov, Math.ceil((102 * s + wave) / scale));
+    const row = oy * ov;
+    buf.fill(landDef, row, row + ov);
+    if (w1 > w0) buf.fill(waterDef, row + w0, row + w1);
+  }
+}
+
+function overlayTileColor(i, t, overlay, baseColor, isPoll, isUtil, isCov) {
+  let c = baseColor;
+  if (overlay === 'roads' && t.road) {
+    const g = analysis.groups[roadLabelAt(analysis, i)];
+    c = blendU32(c, g?.external ? '#8fef9e' : '#f6ae6a', 0.55);
+  } else if (overlay === 'services' && t.building) {
+    const s = analysis.status.get(i);
+    if (s) c = blendU32(c, s.active ? '#58d68d' : '#ff6b5a', 0.65);
+  } else if (overlay === 'traffic' && t.road) {
+    const b = analysis.traffic?.roads?.[i], queued = trafficUnits(b?.queue);
+    c = blendU32(c, queued > 0 ? '#e45e4c' : b?.ratio > .7 ? '#edb95d' : '#58c592', 0.65);
+  } else if (isUtil && utilityLevel(t, overlay)) {
+    c = blendU32(c, TOOLS[overlay].color, utilityLevel(t, overlay) === 2 ? 0.85 : 0.55);
+  } else if (isCov && t.building === 'home' && t.pop > 0) {
+    const cov = world.last.civic?.coverage[i];
+    const ok = cov && (overlay === 'schoolCoverage' ? cov.students >= cov.children : overlay === 'policeCoverage' ? cov.police >= 0.75 : overlay === 'fireCoverage' ? cov.fire >= 0.75 : cov.police >= 0.75 && cov.fire >= 0.75);
+    c = blendU32(c, ok ? '#58d68d' : '#f08c5c', 0.65);
+  } else if (isPoll && analysis.pollution) {
+    const exp = analysis.pollution.tiles.get(i);
+    if (exp) {
+      const val = overlay === 'airPollution' ? exp.air : overlay === 'waterPollution' ? exp.water : overlay === 'soilPollution' ? exp.soil : exp.noise;
+      if (val >= 50) c = blendU32(c, '#e24c44', 0.62);
+      else if (val >= 25) c = blendU32(c, '#ed924a', 0.48);
+      else if (val >= 5) c = blendU32(c, '#e8d068', 0.34);
+    }
+  } else if (overlay === 'elevation' && t.terrain !== 'water') {
+    const elev = tileElevation(t);
+    const x = i % SIZE, y = Math.floor(i / SIZE);
+    const steep = (x > 0 && Math.abs(tileElevation(tileAt(world, i - 1)) - elev) > 1) ||
+      (x + 1 < SIZE && Math.abs(tileElevation(tileAt(world, i + 1)) - elev) > 1) ||
+      (y > 0 && Math.abs(tileElevation(tileAt(world, i - SIZE)) - elev) > 1) ||
+      (y + 1 < SIZE && Math.abs(tileElevation(tileAt(world, i + SIZE)) - elev) > 1);
+    if (steep) c = blendU32(c, '#e8604c', 0.55);
+  }
+  if (t.fire) c = colorU32('#ff5233');
+  return c;
+}
+
+// Fast pixel-buffer minimap & overview renderer (~1–2 ms from 128x128 all the way to 16384x16384!).
 function drawMini() {
   overviewKey = '';
-  const w = SIZE, h = SIZE;
-  if (overviewCache.width !== w || overviewCache.height !== h) {
-    overviewCache.width = w;
-    overviewCache.height = h;
+  const ov = overviewDim(SIZE);
+  if (overviewCache.width !== ov || overviewCache.height !== ov) {
+    overviewCache.width = ov;
+    overviewCache.height = ov;
   }
-  const img = occ.createImageData(w, h);
+  const img = occ.createImageData(ov, ov);
   const buf = new Uint32Array(img.data.buffer);
-  const tiles = world.tiles;
   const landDef = colorU32('#7f9872');
-  for (let i = 0; i < tiles.length; i++) {
-    const t = tiles[i];
-    if (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone) {
-      buf[i] = colorU32(baseTileColorHex(t));
-    } else {
-      buf[i] = landDef;
+  const waterDef = colorU32('#507d8c');
+  if (world._sparse) {
+    fillSparseOverviewBackground(buf, ov, landDef, waterDef);
+    const prio = new Uint8Array(ov * ov);
+    const scale = SIZE / ov;
+    for (const [i, t] of world._sparse) {
+      const p = tileOverviewPriority(t);
+      const ox = Math.min(ov - 1, Math.floor((i % SIZE) / scale));
+      const oy = Math.min(ov - 1, Math.floor(Math.floor(i / SIZE) / scale));
+      const pos = oy * ov + ox;
+      if (p >= prio[pos]) {
+        prio[pos] = p;
+        buf[pos] = colorU32(baseTileColorHex(t));
+      }
+    }
+  } else {
+    const tiles = world.tiles;
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      if (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone) {
+        buf[i] = colorU32(baseTileColorHex(t));
+      } else {
+        buf[i] = landDef;
+      }
     }
   }
   occ.putImageData(img, 0, 0);
@@ -1718,57 +1856,56 @@ function ensureOverview(overlay) {
   const key = `${runtime.revision}:${SIZE}:${overlay}`;
   if (overviewKey === key) return;
   overviewKey = key;
-  const w = SIZE, h = SIZE;
-  if (overviewCache.width !== w || overviewCache.height !== h) {
-    overviewCache.width = w;
-    overviewCache.height = h;
+  const ov = overviewDim(SIZE);
+  if (overviewCache.width !== ov || overviewCache.height !== ov) {
+    overviewCache.width = ov;
+    overviewCache.height = ov;
   }
-  const img = occ.createImageData(w, h);
+  const img = occ.createImageData(ov, ov);
   const buf = new Uint32Array(img.data.buffer);
-  const tiles = world.tiles;
   const landDef = colorU32('#879f79');
+  const waterDef = colorU32('#507d8c');
   const isPoll = overlay.endsWith('Pollution');
   const isUtil = overlay === 'cable' || overlay === 'pipe' || overlay === 'sewer';
   const isCov = overlay === 'schoolCoverage' || overlay === 'policeCoverage' || overlay === 'fireCoverage' || overlay === 'safetyCoverage';
-  for (let i = 0; i < tiles.length; i++) {
-    const t = tiles[i];
-    let c = (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone)
-      ? colorU32(baseTileColorHex(t))
-      : landDef;
-    if (overlay === 'roads' && t.road) {
-      const g = analysis.groups[analysis.roadLabels[i]];
-      c = blendU32(c, g?.external ? '#8fef9e' : '#f6ae6a', 0.55);
-    } else if (overlay === 'services' && t.building) {
-      const s = analysis.status.get(i);
-      if (s) c = blendU32(c, s.active ? '#58d68d' : '#ff6b5a', 0.65);
-    } else if (overlay === 'traffic' && t.road) {
-      const b = analysis.traffic?.roads?.[i], queued = trafficUnits(b?.queue);
-      c = blendU32(c, queued > 0 ? '#e45e4c' : b?.ratio > .7 ? '#edb95d' : '#58c592', 0.65);
-    } else if (isUtil && utilityLevel(t, overlay)) {
-      c = blendU32(c, TOOLS[overlay].color, utilityLevel(t, overlay) === 2 ? 0.85 : 0.55);
-    } else if (isCov && t.building === 'home' && t.pop > 0) {
-      const cov = world.last.civic?.coverage[i];
-      const ok = cov && (overlay === 'schoolCoverage' ? cov.students >= cov.children : overlay === 'policeCoverage' ? cov.police >= 0.75 : overlay === 'fireCoverage' ? cov.fire >= 0.75 : cov.police >= 0.75 && cov.fire >= 0.75);
-      c = blendU32(c, ok ? '#58d68d' : '#f08c5c', 0.65);
-    } else if (isPoll && analysis.pollution) {
-      const exp = analysis.pollution.tiles.get(i);
-      if (exp) {
-        const val = overlay === 'airPollution' ? exp.air : overlay === 'waterPollution' ? exp.water : overlay === 'soilPollution' ? exp.soil : exp.noise;
-        if (val >= 50) c = blendU32(c, '#e24c44', 0.62);
-        else if (val >= 25) c = blendU32(c, '#ed924a', 0.48);
-        else if (val >= 5) c = blendU32(c, '#e8d068', 0.34);
+  if (world._sparse) {
+    fillSparseOverviewBackground(buf, ov, landDef, waterDef);
+    const prio = new Uint8Array(ov * ov);
+    const scale = SIZE / ov;
+    for (const [i, t] of world._sparse) {
+      const p = tileOverviewPriority(t);
+      const ox = Math.min(ov - 1, Math.floor((i % SIZE) / scale));
+      const oy = Math.min(ov - 1, Math.floor(Math.floor(i / SIZE) / scale));
+      const pos = oy * ov + ox;
+      if (p >= prio[pos]) {
+        prio[pos] = p;
+        const base = (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone)
+          ? colorU32(baseTileColorHex(t))
+          : landDef;
+        buf[pos] = overlayTileColor(i, t, overlay, base, isPoll, isUtil, isCov);
       }
-    } else if (overlay === 'elevation' && t.terrain !== 'water') {
-      const elev = tileElevation(t);
-      const x = i % SIZE, y = (i / SIZE) | 0;
-      const steep = (x > 0 && Math.abs(tileElevation(tiles[i - 1]) - elev) > 1) ||
-        (x + 1 < SIZE && Math.abs(tileElevation(tiles[i + 1]) - elev) > 1) ||
-        (y > 0 && Math.abs(tileElevation(tiles[i - SIZE]) - elev) > 1) ||
-        (y + 1 < SIZE && Math.abs(tileElevation(tiles[i + SIZE]) - elev) > 1);
-      if (steep) c = blendU32(c, '#e8604c', 0.55);
     }
-    if (t.fire) c = colorU32('#ff5233');
-    buf[i] = c;
+    if (isPoll && analysis.pollution) {
+      for (const [i, exp] of analysis.pollution.tiles) {
+        const val = overlay === 'airPollution' ? exp.air : overlay === 'waterPollution' ? exp.water : overlay === 'soilPollution' ? exp.soil : exp.noise;
+        if (val < 5) continue;
+        const ox = Math.min(ov - 1, Math.floor((i % SIZE) / scale));
+        const oy = Math.min(ov - 1, Math.floor(Math.floor(i / SIZE) / scale));
+        const pos = oy * ov + ox;
+        if (val >= 50) buf[pos] = blendU32(buf[pos], '#e24c44', 0.62);
+        else if (val >= 25) buf[pos] = blendU32(buf[pos], '#ed924a', 0.48);
+        else buf[pos] = blendU32(buf[pos], '#e8d068', 0.34);
+      }
+    }
+  } else {
+    const tiles = world.tiles;
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      const base = (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone)
+        ? colorU32(baseTileColorHex(t))
+        : landDef;
+      buf[i] = overlayTileColor(i, t, overlay, base, isPoll, isUtil, isCov);
+    }
   }
   occ.putImageData(img, 0, 0);
 }
@@ -1843,7 +1980,11 @@ function roadLinked(x, y, dx, dy) {
   return Boolean((analysis.highways.links[y*SIZE+x] || 0) & (1 << bit));
 }
 function roadPathOpen(path, activeTravel=false) {
-  return path.every((i, n) => (activeTravel ? (isLocalFront(world.tiles[i].road)||world.tiles[i].road==='sharedPath') : (world.tiles[i].road&&world.tiles[i].road!=='sharedPath')) && (!n || roadLinked(path[n-1] % SIZE, Math.floor(path[n-1] / SIZE), i % SIZE - path[n-1] % SIZE, Math.floor(i / SIZE) - Math.floor(path[n-1] / SIZE))));
+  return path.every((i, n) => {
+    const r = tileAt(world, i)?.road;
+    return (activeTravel ? (isLocalFront(r) || r === 'sharedPath') : (r && r !== 'sharedPath')) &&
+      (!n || roadLinked(path[n-1] % SIZE, Math.floor(path[n-1] / SIZE), i % SIZE - path[n-1] % SIZE, Math.floor(i / SIZE) - Math.floor(path[n-1] / SIZE)));
+  });
 }
 const trafficVisualCache=new WeakMap();
 function trafficSpeed(path,base,kind) {
@@ -1872,11 +2013,13 @@ function draw(now) {
   const lod = activeGranularity();
   document.body.dataset.lod = lod;
 
-  if (lod === 'low') {
-    // Low granularity (high-level overview): O(1) cached bitmap blit for 60 FPS even on 512x512!
+  const visibleCells = (x1 - x0) * (y1 - y0);
+  if (lod === 'low' || visibleCells > 65536) {
+    // Low granularity (high-level overview): O(1) cached bitmap blit for 60 FPS from 128x128 to 16384x16384!
     ensureOverview(overlay);
+    const ovScale = overviewCache.width / SIZE;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(overviewCache, x0, y0, x1 - x0, y1 - y0, (x0 - left) * zoom, (y0 - top) * zoom, (x1 - x0) * zoom, (y1 - y0) * zoom);
+    ctx.drawImage(overviewCache, x0 * ovScale, y0 * ovScale, (x1 - x0) * ovScale, (y1 - y0) * ovScale, (x0 - left) * zoom, (y0 - top) * zoom, (x1 - x0) * zoom, (y1 - y0) * zoom);
     ctx.imageSmoothingEnabled = true;
   } else {
   const highDetail = lod === 'high';
@@ -2042,7 +2185,7 @@ function draw(now) {
         ctx.fillStyle = '#e36c5d'; ctx.fillRect(px + zoom*.67, py + zoom*.17, zoom*.19, zoom*.09);
       }
       if (overlay === 'roads' && t.road) {
-        const g = analysis.groups[analysis.roadLabels[idx]];
+        const g = analysis.groups[roadLabelAt(analysis, idx)];
         ctx.fillStyle = g?.external ? '#8fef9e66' : '#f6ae6a66';
         ctx.fillRect(px, py, zoom, zoom);
       }
@@ -2320,7 +2463,7 @@ function draw(now) {
     }
   }
   for (const cargo of world.freight?.orders || []) {
-    const held = cargo.blocked || !analysis.status.get(cargo.to)?.active || cargo.path.some(i => world.tiles[i].track !== 'rail');
+    const held = cargo.blocked || !analysis.status.get(cargo.to)?.active || cargo.path.some(i => tileAt(world, i).track !== 'rail');
     const traveled = Math.max(0, cargo.path.length - 1 - cargo.remaining);
     const next = analysis.freight?.nextPositions?.[cargo.id] ?? traveled;
     const phase = Math.min(cargo.path.length - 1, traveled + (held ? 0 : Math.max(0, Math.min(1, visualClock - world.month)) * (next - traveled)));
@@ -2330,19 +2473,20 @@ function draw(now) {
     if(roadPathOpen(m.path)) vehicle(m.path,visualClock*trafficSpeed(m.path,2.5,'freight')+i,'#f4be66',1.2);
   }
   for (const d of world.last.civic?.dispatches || []) {
-    if (world.tiles[d.from].building === d.type && roadPathOpen(d.path)) {
+    if (tileAt(world, d.from).building === d.type && roadPathOpen(d.path)) {
       vehicle(d.path, visualClock * 6, d.type === 'fire' ? '#f49c7a' : '#89b5ef', 1);
     }
   }
   for (const [index, trip] of (world.last.transport?.journeys || []).entries()) {
-    if (trip.mode !== 'transit' && world.tiles[trip.home].building === 'home' && world.tiles[trip.home].pop > 0 && roadPathOpen(trip.path,trip.mode!=='car')) {
+    const ht = tileAt(world, trip.home);
+    if (trip.mode !== 'transit' && ht.building === 'home' && ht.pop > 0 && roadPathOpen(trip.path,trip.mode!=='car')) {
       vehicle(trip.path, visualClock * (trip.mode === 'car' ? trafficSpeed(trip.path,5,'car') : trip.mode === 'bike' ? 3 : 1.5) + index, trip.mode === 'bike' ? '#d8ea9a' : trip.mode === 'car' ? '#f6ead7' : '#e4bfc0', trip.mode === 'walk' ? 0.35 : 0.6);
     }
   }
 
   if (selected !== null) {
     const anc = anchorOf(world, selected);
-    const b = world.tiles[anc].building;
+    const b = tileAt(world, anc).building;
     const [fw, fh] = b ? footprintOf(b) : [1, 1];
     ctx.strokeStyle = '#fbf4cf';
     ctx.lineWidth = 2;

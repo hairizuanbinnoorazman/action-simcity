@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -120,7 +121,11 @@ type World struct {
 	Version              int                   `json:"version"`
 	UtilityVersion       int                   `json:"utilityVersion"`
 	Size                 int                   `json:"size"`
-	Tiles                []Tile                `json:"tiles"`
+	Tiles                []Tile                `json:"tiles,omitempty"`
+	SparseTiles          map[int]Tile          `json:"sparseTiles,omitempty"`
+	chunks               map[int]*TileChunk
+	chunkRows            []chunkRow
+	chunkRowsDirty       bool
 	Money                float64               `json:"money"`
 	Month                int                   `json:"month"`
 	Food                 float64               `json:"food"`
@@ -190,8 +195,9 @@ func AnchorIndex(w *World, i int) int {
 	if !w.validTile(i) {
 		return i
 	}
-	if w.Tiles[i].PartOf > 0 && w.validTile(w.Tiles[i].PartOf-1) {
-		return w.Tiles[i].PartOf - 1
+	t := w.TilePtr(i)
+	if t != nil && t.PartOf > 0 && w.validTile(t.PartOf-1) {
+		return t.PartOf - 1
 	}
 	return i
 }
@@ -200,11 +206,11 @@ func FootprintCells(w *World, anchor int) []int {
 	if !w.validTile(anchor) {
 		return nil
 	}
-	b := w.Tiles[anchor].Building
-	if b == "" {
+	t := w.TilePtr(anchor)
+	if t == nil || t.Building == "" {
 		return []int{anchor}
 	}
-	fw, fh := ToolFootprint(string(b))
+	fw, fh := ToolFootprint(string(t.Building))
 	if fw == 1 && fh == 1 {
 		return []int{anchor}
 	}
@@ -243,7 +249,7 @@ func BuildingAdjacent(w *World, anchor int) []int {
 	return out
 }
 
-var supportedMapSizes = [...]int{DefaultMapSize, 256, 512}
+var supportedMapSizes = [...]int{DefaultMapSize, 256, 512, 1024, 2048, 4096, 8192, 16384}
 
 func supportedMapSize(size int) bool {
 	for _, s := range supportedMapSizes {
@@ -259,7 +265,6 @@ func newWorld(size int) *World {
 		Version:         1,
 		UtilityVersion:  1,
 		Size:            size,
-		Tiles:           make([]Tile, size*size),
 		Money:           50000,
 		Food:            200,
 		Goods:           80,
@@ -274,17 +279,17 @@ func newWorld(size int) *World {
 		ScheduledEvents: []ScheduledEvent{},
 		Message:         "Welcome. Extend the west connection and build your first neighborhood.",
 	}
-	for i := range w.Tiles {
-		x, y := i%size, i/size
-		t := &w.Tiles[i]
-		t.Terrain = "land"
-		if float64(x) > 94*float64(size)/128+math.Sin(float64(y)/12)*5 && float64(x) < 102*float64(size)/128+math.Sin(float64(y)/12)*5 {
-			t.Terrain = "water"
-			t.Elevation = -1
+	if size >= SparseMapThreshold {
+		w.chunks = map[int]*TileChunk{}
+	} else {
+		w.Tiles = make([]Tile, size*size)
+		for i := range w.Tiles {
+			x, y := i%size, i/size
+			w.Tiles[i] = defaultTile(size, x, y)
 		}
 	}
 	for x := 0; x <= 20; x++ {
-		t := &w.Tiles[(size/2)*size+x]
+		t := w.MutTile((size/2)*size + x)
 		t.Road = "road"
 		BundleRoad(t)
 	}
@@ -294,6 +299,15 @@ func newWorld(size int) *World {
 func (w *World) Clone() *World {
 	c := *w
 	c.Tiles = append([]Tile(nil), w.Tiles...)
+	if w.chunks != nil {
+		c.chunks = make(map[int]*TileChunk, len(w.chunks))
+		for k, ch := range w.chunks {
+			cp := *ch
+			c.chunks[k] = &cp
+		}
+		c.chunkRows = nil
+		c.chunkRowsDirty = true
+	}
 	if w.Immigration != nil {
 		s := *w.Immigration
 		s.Queue = append([]ImmigrationCohort{}, s.Queue...)
@@ -379,9 +393,9 @@ func IsRoad(k Key) bool { return Front(k) || k == "highway" || k == "ramp" }
 func ActiveSurface(k Key) bool { return Front(k) || k == "sharedPath" }
 func Population(w *World) int {
 	n := 0
-	for _, t := range w.Tiles {
+	w.ForEachActiveTile(func(_ int, t *Tile) {
 		n += t.Pop
-	}
+	})
 	return n
 }
 func minInt(a, b int) int {
@@ -421,7 +435,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		return PaintZone(w, x, y, kind, limit)
 	}
 	idx := y*w.Size + x
-	t := &w.Tiles[idx]
+	t := w.MutTile(idx)
 	if def.Kind == "utility" || def.Kind == "erase" {
 		level := 2
 		if def.Kind == "erase" {
@@ -450,13 +464,13 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		}
 		// Snapshot active transit line configs before removing a track/station so surviving line segments keep Fleet & Fare!
 		var prevLines []Line
-		if t.Track != "" || (t.Building != "" && catalog.Tools[string(t.Building)].Mode != "") || (t.PartOf > 0 && catalog.Tools[string(w.Tiles[AnchorIndex(w, idx)].Building)].Mode != "") {
+		if t.Track != "" || (t.Building != "" && catalog.Tools[string(t.Building)].Mode != "") || (t.PartOf > 0 && catalog.Tools[string(w.TileAt(AnchorIndex(w, idx)).Building)].Mode != "") {
 			prevLines = analyzeInternal(w, false).Lines
 		}
 		if t.Building != "" || t.PartOf > 0 {
 			anchor := AnchorIndex(w, idx)
 			cells := FootprintCells(w, anchor)
-			at := &w.Tiles[anchor]
+			at := w.MutTile(anchor)
 			if at.Building == "expo" || at.Building == "concert" {
 				for ei := range w.ScheduledEvents {
 					ev := &w.ScheduledEvents[ei]
@@ -487,7 +501,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 			at.Fire = 0
 			for _, c := range cells {
 				if c != anchor {
-					w.Tiles[c].PartOf = 0
+					w.MutTile(c).PartOf = 0
 				}
 			}
 		} else if t.Track != "" {
@@ -594,11 +608,11 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 		if x+fw > w.Size || y+fh > w.Size {
 			return failure("Building footprint extends beyond the map edge.")
 		}
-		baseElev := TileElevation(w.Tiles[idx])
+		baseElev := TileElevation(*t)
 		for dy := 0; dy < fh; dy++ {
 			for dx := 0; dx < fw; dx++ {
 				ci := (y+dy)*w.Size + (x + dx)
-				ct := w.Tiles[ci]
+				ct := w.TileAt(ci)
 				if ct.Terrain == "water" {
 					return failure("Building footprint requires dry land.")
 				}
@@ -625,7 +639,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 			for dy := 0; dy < fh && !hasWater; dy++ {
 				for dx := 0; dx < fw && !hasWater; dx++ {
 					for _, nb := range w.Adjacent((y+dy)*w.Size + (x + dx)) {
-						if w.Tiles[nb].Terrain == "water" {
+						if w.TileAt(nb).Terrain == "water" {
 							hasWater = true
 							break
 						}
@@ -678,23 +692,25 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 					continue
 				}
 				ci := (y+dy)*w.Size + (x + dx)
-				clearZone(&w.Tiles[ci])
-				w.Tiles[ci].PartOf = idx + 1
-				w.Tiles[ci].Surface = ""
+				ct := w.MutTile(ci)
+				clearZone(ct)
+				ct.PartOf = idx + 1
+				ct.Surface = ""
 			}
 		}
 		hasLocal, hasHwy, hasTrack := false, false, false
 		for _, nb := range BuildingAdjacent(w, idx) {
-			if Front(w.Tiles[nb].Road) {
+			nt := w.TileAt(nb)
+			if Front(nt.Road) {
 				hasLocal = true
-			} else if w.Tiles[nb].Road == "highway" || w.Tiles[nb].Road == "ramp" {
+			} else if nt.Road == "highway" || nt.Road == "ramp" {
 				hasHwy = true
 			}
-			if def.Mode != "" && w.Tiles[nb].Track == Key(def.Mode) {
+			if def.Mode != "" && nt.Track == Key(def.Mode) {
 				hasTrack = true
 			}
 		}
-		if def.Mode != "" && w.Tiles[idx].Track == Key(def.Mode) {
+		if def.Mode != "" && t.Track == Key(def.Mode) {
 			hasTrack = true
 		}
 		if !hasLocal && hasHwy {
@@ -752,7 +768,8 @@ type Analysis struct {
 	Groups            []RoadGroup            `json:"groups"`
 	Status            map[int]*Status        `json:"status"`
 	Lines             []Line                 `json:"lines"`
-	RoadLabels        []int                  `json:"roadLabels"`
+	RoadLabels        []int                  `json:"roadLabels,omitempty"`
+	SparseRoadLabels  map[int]int            `json:"sparseRoadLabels,omitempty"`
 	Population        int                    `json:"population"`
 	Jobs              int                    `json:"jobs"`
 	External          bool                   `json:"external"`
@@ -774,7 +791,51 @@ type TransferPreview struct {
 func Components(w *World, predicate func(*Tile) bool) ([]int, [][]int) {
 	return componentsWithEdges(w, predicate, nil)
 }
+func sparseComponentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, int) bool) (map[int]int, [][]int) {
+	labels := map[int]int{}
+	groups := [][]int{}
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if _, seen := labels[i]; seen || !predicate(t) {
+			return
+		}
+		id := len(groups)
+		queue := []int{i}
+		labels[i] = id
+		for q := 0; q < len(queue); q++ {
+			cur := queue[q]
+			x, y := cur%w.Size, cur/w.Size
+			tryNb := func(nb int) {
+				if _, seen := labels[nb]; seen {
+					return
+				}
+				nt := w.TilePtr(nb)
+				if nt != nil && predicate(nt) && (edge == nil || edge(cur, nb)) {
+					labels[nb] = id
+					queue = append(queue, nb)
+				}
+			}
+			if x > 0 {
+				tryNb(cur - 1)
+			}
+			if x < w.Size-1 {
+				tryNb(cur + 1)
+			}
+			if y > 0 {
+				tryNb(cur - w.Size)
+			}
+			if y < w.Size-1 {
+				tryNb(cur + w.Size)
+			}
+		}
+		groups = append(groups, queue)
+	})
+	return labels, groups
+}
 func componentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, int) bool) ([]int, [][]int) {
+	if w.IsSparse() {
+		_, groups := sparseComponentsWithEdges(w, predicate, edge)
+		return nil, groups
+	}
 	labels := make([]int, w.CellCount())
 	for i := range labels {
 		labels[i] = -1
@@ -825,13 +886,19 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 		tStart = time.Now()
 		t0 = tStart
 	}
-	labels, groups := RoadComponents(w)
+	var labels []int
+	var sparseLabels map[int]int
+	var groups [][]int
+	if w.IsSparse() {
+		sparseLabels, groups = RoadComponentsSparse(w)
+	} else {
+		labels, groups = RoadComponents(w)
+	}
 	if timings != nil {
 		timings.RoadComponents = time.Since(t0)
 	}
-	var waterLabels []int
-	var waterExt []bool
-	a := &Analysis{Status: map[int]*Status{}, RoadLabels: labels, Lines: []Line{}, Groups: make([]RoadGroup, len(groups)), Population: Population(w)}
+	var waterIdx *WaterIndex
+	a := &Analysis{Status: map[int]*Status{}, RoadLabels: labels, SparseRoadLabels: sparseLabels, Lines: []Line{}, Groups: make([]RoadGroup, len(groups)), Population: Population(w)}
 	for id, cells := range groups {
 		g := &a.Groups[id]
 		g.Cells = cells
@@ -847,8 +914,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	hasBusStops := false
 	hasTrackMode := map[Key]bool{}
 	hasStationMode := map[string]bool{}
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Track != "" {
 			hasTrackMode[t.Track] = true
 		}
@@ -856,7 +922,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			a.Workforce += (t.Pop + 1) / 2
 		}
 		if t.Building == "" {
-			continue
+			return
 		}
 		if t.Building == "ferryTerminal" || t.Building == "marina" || t.Building == "cargoPort" || t.Building == "passengerPort" {
 			hasWaterBuildings = true
@@ -867,8 +933,8 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 		}
 		component := -1
 		for _, j := range BuildingAdjacent(w, i) {
-			if Front(w.Tiles[j].Road) {
-				component = labels[j]
+			if nt := w.TilePtr(j); nt != nil && Front(nt.Road) {
+				component = a.RoadLabel(j)
 				break
 			}
 		}
@@ -876,9 +942,9 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 		if component >= 0 {
 			a.Groups[component].Buildings = append(a.Groups[component].Buildings, i)
 		}
-	}
+	})
 	if hasWaterBuildings {
-		waterLabels, waterExt = WaterComponents(w)
+		waterIdx = newWaterIndex(w)
 	}
 	var tUtil time.Time
 	if timings != nil {
@@ -888,17 +954,17 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	if timings != nil {
 		timings.Utilities = time.Since(tUtil)
 	}
-	for i := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		st, ok := a.Status[i]
 		if !ok {
-			continue
+			return
 		}
 		st.UtilityService = a.Utilities.Services[i]
-		st.Active = st.Road && st.Power && st.Water && st.Sewer && !w.Tiles[i].Abandoned
+		st.Active = st.Road && st.Power && st.Water && st.Sewer && !t.Abandoned
 		if !st.Road {
 			adjHighway := false
 			for _, nb := range BuildingAdjacent(w, i) {
-				if w.Tiles[nb].Road == "highway" || w.Tiles[nb].Road == "ramp" {
+				if nt := w.TilePtr(nb); nt != nil && (nt.Road == "highway" || nt.Road == "ramp") {
 					adjHighway = true
 					break
 				}
@@ -909,11 +975,10 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 				st.Reason = "No local road access"
 			}
 		} else if !st.Power || !st.Water || !st.Sewer {
-			// Check whether an adjacent/underlying level-1 local road conduit is saturated!
 			satField := func(field string) bool {
 				cap1 := ConduitCapacity(field, 1)
 				for _, nb := range append(FootprintCells(w, i), BuildingAdjacent(w, i)...) {
-					if UtilityLevel(w.Tiles[nb], field) == 1 && a.Utilities.NetworkUsage[field][nb] >= cap1-1e-6 {
+					if nt := w.TilePtr(nb); nt != nil && UtilityLevel(*nt, field) == 1 && a.Utilities.NetworkUsage[field][nb] >= cap1-1e-6 {
 						return true
 					}
 				}
@@ -946,15 +1011,15 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			} else {
 				st.Reason = strings.Join(missing, "; ")
 			}
-		} else if w.Tiles[i].Abandoned {
+		} else if t.Abandoned {
 			st.Reason = "Abandoned; restore services and allow two monthly development checks."
 		} else {
 			st.Reason = "Operational"
 		}
-		kind := string(w.Tiles[i].Building)
+		kind := string(t.Building)
 		if kind == "freightTerminal" {
 			for _, nb := range w.Adjacent(i) {
-				if w.Tiles[nb].Track == "rail" {
+				if nt := w.TilePtr(nb); nt != nil && nt.Track == "rail" {
 					st.Track = true
 					break
 				}
@@ -965,19 +1030,19 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			}
 		}
 		if kind == "ferryTerminal" || kind == "marina" || kind == "cargoPort" || kind == "passengerPort" {
-			wComp, _ := adjacentWaterComponent(w, waterLabels, waterExt, i)
+			wComp, _ := waterIdx.adjacentComponent(i)
 			st.WaterAdj = wComp >= 0
 			if st.Active && wComp < 0 {
 				st.Active = false
 				st.Reason = "Needs adjacent navigable river or canal"
-			} else if st.Active && (kind == "cargoPort" || kind == "passengerPort") && !hasExternalWaterAccess(w, waterLabels, waterExt, i) {
+			} else if st.Active && (kind == "cargoPort" || kind == "passengerPort") && !waterIdx.hasExternalAccess(i) {
 				st.Active = false
 				st.Reason = catalog.Tools[kind].Name + " needs navigable water connected to the map edge"
 			}
 		}
 		if st.Active {
 			g := &a.Groups[st.Component]
-			g.Jobs += BuildingJobs(w, w.Tiles[i])
+			g.Jobs += BuildingJobs(w, *t)
 			if kind == "park" {
 				g.Park = true
 			}
@@ -987,9 +1052,9 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			if kind == "busDepot" {
 				g.BusDepot = true
 			}
-			a.Jobs += BuildingJobs(w, w.Tiles[i])
+			a.Jobs += BuildingJobs(w, *t)
 		}
-	}
+	})
 
 	// Track-based rail modes (only scan modes that actually have stations or tracks!)
 	for _, mode := range []string{"rail", "metro", "lrt", "tram"} {
@@ -997,25 +1062,34 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			continue
 		}
 		var trackLabels []int
+		var sparseTrackLabels map[int]int
 		if hasTrackMode[Key(mode)] {
-			trackLabels, _ = Components(w, func(t *Tile) bool { return t.Track == Key(mode) })
+			if w.IsSparse() {
+				sparseTrackLabels, _ = sparseComponentsWithEdges(w, func(t *Tile) bool { return t.Track == Key(mode) }, nil)
+			} else {
+				trackLabels, _ = Components(w, func(t *Tile) bool { return t.Track == Key(mode) })
+			}
 		}
 		routes := map[int][]int{}
-		for i := range w.Tiles {
-			b := w.Tiles[i].Building
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			b := t.Building
 			if b == "" {
-				continue
+				return
 			}
 			st, ok := a.Status[i]
 			if !ok || catalog.Tools[string(b)].Mode != mode {
-				continue
+				return
 			}
 			id := -1
-			if trackLabels != nil {
+			if trackLabels != nil || sparseTrackLabels != nil {
 				candidates := append([]int{i}, w.Adjacent(i)...)
 				for _, j := range candidates {
-					if w.Tiles[j].Track == Key(mode) {
-						id = trackLabels[j]
+					if nt := w.TilePtr(j); nt != nil && nt.Track == Key(mode) {
+						if trackLabels != nil {
+							id = trackLabels[j]
+						} else if c, exists := sparseTrackLabels[j]; exists {
+							id = c
+						}
 						break
 					}
 				}
@@ -1024,12 +1098,12 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			if id < 0 {
 				st.Active = false
 				st.Reason = "No adjacent " + mode + " track"
-				continue
+				return
 			}
 			if st.Active {
 				routes[id] = append(routes[id], i)
 			}
-		}
+		})
 		ids := make([]int, 0, len(routes))
 		for id := range routes {
 			ids = append(ids, id)
@@ -1047,7 +1121,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			}
 		}
 		for i, st := range a.Status {
-			if st.Active && catalog.Tools[string(w.Tiles[i].Building)].Mode == mode && !valid[i] {
+			if st.Active && catalog.Tools[string(w.TileAt(i).Building)].Mode == mode && !valid[i] {
 				st.Active = false
 				st.Reason = "Needs a second serviced station on the same track"
 			}
@@ -1057,21 +1131,21 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	// Road-based Bus / BRT lines (skip scan if no bus stops exist!)
 	if hasBusStops {
 		busRoutes := map[int][]int{}
-		for i := range w.Tiles {
-			if w.Tiles[i].Building != "busStop" {
-				continue
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if t.Building != "busStop" {
+				return
 			}
 			st := a.Status[i]
 			if st == nil || !st.Active {
-				continue
+				return
 			}
 			if !a.Groups[st.Component].BusDepot {
 				st.Active = false
 				st.Reason = "Needs an active Bus depot on this connected road network"
-				continue
+				return
 			}
 			busRoutes[st.Component] = append(busRoutes[st.Component], i)
-		}
+		})
 		busCompIDs := make([]int, 0, len(busRoutes))
 		for id := range busRoutes {
 			busCompIDs = append(busCompIDs, id)
@@ -1091,7 +1165,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			}
 		}
 		for i, st := range a.Status {
-			if st.Active && w.Tiles[i].Building == "busStop" && !validBusStops[i] {
+			if st.Active && w.TileAt(i).Building == "busStop" && !validBusStops[i] {
 				st.Active = false
 				st.Reason = "Needs a second serviced Bus stop on the same road network"
 			}
@@ -1101,19 +1175,19 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	// Navigable-water Ferry lines (two+ ferry terminals on same water component!)
 	if hasWaterBuildings {
 		ferryRoutes := map[int][]int{}
-		for i := range w.Tiles {
-			if w.Tiles[i].Building != "ferryTerminal" {
-				continue
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if t.Building != "ferryTerminal" {
+				return
 			}
 			st := a.Status[i]
 			if st == nil || !st.Active {
-				continue
+				return
 			}
-			wComp, _ := adjacentWaterComponent(w, waterLabels, waterExt, i)
+			wComp, _ := waterIdx.adjacentComponent(i)
 			if wComp >= 0 {
 				ferryRoutes[wComp] = append(ferryRoutes[wComp], i)
 			}
-		}
+		})
 		ferryCompIDs := make([]int, 0, len(ferryRoutes))
 		for id := range ferryRoutes {
 			ferryCompIDs = append(ferryCompIDs, id)
@@ -1133,7 +1207,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 			}
 		}
 		for i, st := range a.Status {
-			if st.Active && w.Tiles[i].Building == "ferryTerminal" && !validFerries[i] {
+			if st.Active && w.TileAt(i).Building == "ferryTerminal" && !validFerries[i] {
 				st.Active = false
 				st.Reason = "Needs a second serviced Ferry terminal on the same waterway"
 			}
@@ -1149,25 +1223,59 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	a.Transfer = TransferPreview{reserve, maxInt(0, int(math.Floor(w.Food))-reserve), maxInt(0, int(math.Floor(w.Goods))), 2}
 
 	a.Factories = AnalyzeFactories(w, a)
-	var tPoll time.Time
-	if timings != nil {
-		tPoll = time.Now()
-	}
-	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
-	if timings != nil {
-		timings.Pollution = time.Since(tPoll)
-	}
-	a.Tourism = AnalyzeTourism(w, a)
-	a.Space = AnalyzeSpace(w, a)
-	a.Zones = AnalyzeZones(w, a)
-	a.Freight = AnalyzeFreight(w, a)
-	if fullSnapshot {
-		a.Highways = AnalyzeHighways(w)
-		a.Traffic = AnalyzeTraffic(w)
-		a.PassengerGateways = DiscoverPassengerGateways(w, a)
-	}
-	if fullSnapshot {
-		a.Labor = AnalyzeLabor(w, a)
+	if len(a.Status) >= 256 {
+		// Overlap independent read-only post-utility analyses across cores.
+		w.ensureChunkRows()
+		var wg sync.WaitGroup
+		var pollDur time.Duration
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			var tPoll time.Time
+			if timings != nil {
+				tPoll = time.Now()
+			}
+			a.Pollution = AnalyzePollution(w, a, fullSnapshot)
+			if timings != nil {
+				pollDur = time.Since(tPoll)
+			}
+			a.Zones = AnalyzeZones(w, a)
+		}()
+		go func() {
+			defer wg.Done()
+			a.Tourism = AnalyzeTourism(w, a)
+			a.Space = AnalyzeSpace(w, a)
+			a.Freight = AnalyzeFreight(w, a)
+			if fullSnapshot {
+				a.Highways = AnalyzeHighways(w)
+				a.Traffic = AnalyzeTraffic(w)
+				a.PassengerGateways = DiscoverPassengerGateways(w, a)
+				a.Labor = AnalyzeLabor(w, a)
+			}
+		}()
+		wg.Wait()
+		if timings != nil {
+			timings.Pollution = pollDur
+		}
+	} else {
+		var tPoll time.Time
+		if timings != nil {
+			tPoll = time.Now()
+		}
+		a.Pollution = AnalyzePollution(w, a, fullSnapshot)
+		if timings != nil {
+			timings.Pollution = time.Since(tPoll)
+		}
+		a.Tourism = AnalyzeTourism(w, a)
+		a.Space = AnalyzeSpace(w, a)
+		a.Zones = AnalyzeZones(w, a)
+		a.Freight = AnalyzeFreight(w, a)
+		if fullSnapshot {
+			a.Highways = AnalyzeHighways(w)
+			a.Traffic = AnalyzeTraffic(w)
+			a.PassengerGateways = DiscoverPassengerGateways(w, a)
+			a.Labor = AnalyzeLabor(w, a)
+		}
 	}
 	if timings != nil {
 		total := time.Since(tStart)

@@ -34,8 +34,13 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	labs := 0
 	goods := newGoodsReport(w)
 	advanceGoodsImports(w, a, goods)
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	factoryStockIdx := make(map[int]int, len(w.GoodsStocks))
+	for j, lot := range w.GoodsStocks {
+		if lot.Kind == "factory" {
+			factoryStockIdx[lot.Origin] = j
+		}
+	}
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Road != "" {
 			upkeep += catalog.Tools[string(t.Road)].Upkeep
 		}
@@ -54,7 +59,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			}
 		}
 		if t.Building == "" {
-			continue
+			return
 		}
 		tool := catalog.Tools[string(t.Building)]
 		if _, civic := civicTypes[string(t.Building)]; civic {
@@ -63,7 +68,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			upkeep += tool.Upkeep * float64(BuildingLevel(*t))
 		}
 		if !a.Status[i].Active {
-			continue
+			return
 		}
 		switch t.Building {
 		case "farm":
@@ -73,11 +78,18 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			produced := f.Next
 			goods.Factories[i] = FactoryProduction{Before: f.Stored, Capacity: f.Capacity, Potential: f.Nominal, Produced: produced, Blocked: f.Nominal - produced}
 			goodsProduction += produced
-			addGoodsStock(w, i, "factory", produced)
+			if produced > 0 {
+				if idx, ok := factoryStockIdx[i]; ok {
+					w.GoodsStocks[idx].Amount += produced
+				} else {
+					factoryStockIdx[i] = len(w.GoodsStocks)
+					w.GoodsStocks = append(w.GoodsStocks, GoodsStock{i, "factory", produced})
+				}
+			}
 		case "lab":
 			labs++
 		}
-	}
+	})
 	w.Food += foodProduction
 	w.Goods += goodsProduction
 	if timings != nil {
@@ -90,17 +102,17 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	}
 	wanted := map[int]int{}
 	projected := a.Population
-	for i := range w.Tiles {
-		if w.Tiles[i].Building == "home" && !a.Status[i].Road {
-			leaving := minInt(2, w.Tiles[i].Pop)
-			w.Tiles[i].Pop -= leaving
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if t.Building == "home" && !a.Status[i].Road {
+			leaving := minInt(2, t.Pop)
+			t.Pop -= leaving
 			projected -= leaving
 			RecordDeparture(movement, i, leaving, "No road access")
 		}
-	}
+	})
 	for _, g := range a.Groups {
 		for _, i := range g.Buildings {
-			t := &w.Tiles[i]
+			t := w.MutTile(i)
 			if t.Building != "home" {
 				continue
 			}
@@ -108,8 +120,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			st := a.Status[i]
 			support := growthAccess[i]
 			severePoll := false
-			if a.Pollution != nil && a.Pollution.homeMax != nil {
-				maxE := float64(a.Pollution.homeMax[i])
+			if a.Pollution != nil {
+				maxE := float64(a.Pollution.HomeMax(i))
 				if g.Clinic {
 					maxE *= 0.85
 				}
@@ -153,13 +165,13 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	w.Food -= served
 	foodShortage := served < foodNeed
 	if foodShortage {
-		for i := range w.Tiles {
-			if w.Tiles[i].Pop > 0 {
-				old := w.Tiles[i].Pop
-				w.Tiles[i].Pop = maxInt(0, w.Tiles[i].Pop-2)
-				RecordDeparture(movement, i, old-w.Tiles[i].Pop, "Food shortage")
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if t.Pop > 0 {
+				old := t.Pop
+				t.Pop = maxInt(0, t.Pop-2)
+				RecordDeparture(movement, i, old-t.Pop, "Food shortage")
 			}
-		}
+		})
 		population = Population(w)
 	}
 	if timings != nil {
@@ -173,11 +185,11 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		upkeep += freight.OperatingCost
 	}
 	roadSold := 0.0
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building == "shop" && a.Status[i] != nil && a.Status[i].Active {
-			roadSold += deliverGoods(w, a, goods, i, math.Max(0, ShopDemand(t)-goods.shopSales[i]), "shop", true, -1)
+			roadSold += deliverGoods(w, a, goods, i, math.Max(0, ShopDemand(*t)-goods.shopSales[i]), "shop", true, -1)
 		}
-	}
+	})
 	sold := roadSold + railSold
 	if freight != nil {
 		freight.RoadSales = roadSold
@@ -202,11 +214,11 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		mark = time.Now()
 	}
 	firePopulation := map[int]int{}
-	for i := range w.Tiles {
-		if w.Tiles[i].Fire > 0 {
-			firePopulation[i] = w.Tiles[i].Pop
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if t.Fire > 0 {
+			firePopulation[i] = t.Pop
 		}
-	}
+	})
 	civic := StepCivics(w, a, transport, w.Month+1)
 	for _, event := range civic.Incidents {
 		if event.Outcome == "destroyed" {
@@ -338,7 +350,7 @@ func Redirect(w *World, a *Analysis, to, resource string, amount float64) Result
 			continue
 		}
 		for _, i := range g.Buildings {
-			kind := w.Tiles[i].Building
+			kind := w.TileAt(i).Building
 			if a.Status[i].Active && (kind == "farm" || kind == "factory" || kind == "shop" || kind == "cargoPort" || kind == "cargoAirport") {
 				access = true
 				break

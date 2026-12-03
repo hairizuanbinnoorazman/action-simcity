@@ -117,10 +117,11 @@ func cancelRoadTraffic(w *World, i int) {
 // Delay is computed from the published previous-month queue. Growth planning
 // and previews read it but never create new requests. Walking/cycling are exempt.
 func trafficDelay(w *World, i int, mode string) float64 {
-	if !IsRoad(w.Tiles[i].Road) {
+	t := w.TileAt(i)
+	if !IsRoad(t.Road) {
 		return 0
 	}
-	c, r := roadTrafficCapacity(w.Tiles[i])
+	c, r := roadTrafficCapacity(t)
 	if c <= 0 {
 		return 0
 	}
@@ -141,7 +142,7 @@ func trafficDelay(w *World, i int, mode string) float64 {
 		ratio := trafficDemandRatio(flow, c, r)
 		if ratio > .7 && flow.units() > 0 {
 			mixing := (ratio - .7) * (flow.Freight * 3 / flow.units()) * 2
-			if w.Tiles[i].Road == "highway" {
+			if t.Road == "highway" {
 				mixing *= .25
 			}
 			delay += math.Min(4, mixing)
@@ -190,12 +191,14 @@ func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *Traf
 			r.Cells[i] = cell
 		}
 	}
-	for i := 0; i < w.CellCount(); i++ {
-		cell, ok := r.Cells[i]
-		if !ok {
-			continue
-		}
-		cell.Capacity, cell.Reserved = roadTrafficCapacity(w.Tiles[i])
+	cellKeys := make([]int, 0, len(r.Cells))
+	for i := range r.Cells {
+		cellKeys = append(cellKeys, i)
+	}
+	sort.Ints(cellKeys)
+	for _, i := range cellKeys {
+		cell := r.Cells[i]
+		cell.Capacity, cell.Reserved = roadTrafficCapacity(w.TileAt(i))
 		available := cell.Before.sub(cell.Cancelled).add(cell.Arrived)
 		if cell.Capacity == 0 {
 			cell.Cancelled = cell.Cancelled.add(available)
@@ -264,11 +267,17 @@ func AnalyzeTraffic(w *World) *TrafficAnalysis {
 			out.PendingCancelled = out.PendingCancelled.add(c)
 		}
 	}
-	for i := 0; i < w.CellCount(); i++ {
-		if !cells[i] || !IsRoad(w.Tiles[i].Road) {
+	sortedCells := make([]int, 0, len(cells))
+	for i := range cells {
+		sortedCells = append(sortedCells, i)
+	}
+	sort.Ints(sortedCells)
+	for _, i := range sortedCells {
+		t := w.TileAt(i)
+		if !IsRoad(t.Road) {
 			continue
 		}
-		c, reserved := roadTrafficCapacity(w.Tiles[i])
+		c, reserved := roadTrafficCapacity(t)
 		road := TrafficRoad{Tile: i, Capacity: c, Reserved: reserved, CarDelay: trafficDelay(w, i, "car"), PublicDelay: trafficDelay(w, i, "public"), FreightDelay: trafficDelay(w, i, "freight")}
 		if w.Last.Traffic != nil {
 			road.Demand = w.Last.Traffic.Cells[i].Arrived
@@ -316,7 +325,7 @@ func validateTraffic(w *World) error {
 			return fmt.Errorf("invalid traffic state size")
 		}
 		for i, q := range s.Queues {
-			if !w.validTile(i) || !IsRoad(w.Tiles[i].Road) || !validTrafficLoad(q.Load) || q.Load.units() <= 0 || q.Since < 1 || q.Since > w.Month {
+			if !w.validTile(i) || !IsRoad(w.TileAt(i).Road) || !validTrafficLoad(q.Load) || q.Load.units() <= 0 || q.Since < 1 || q.Since > w.Month {
 				return fmt.Errorf("invalid traffic backlog")
 			}
 		}

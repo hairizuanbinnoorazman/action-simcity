@@ -63,7 +63,7 @@ func ScheduleEvent(w *World, a *Analysis, venueTile int) Result {
 		return failure("Select a valid Expo centre or Concert hall.")
 	}
 	anchor := AnchorIndex(w, venueTile)
-	t := &w.Tiles[anchor]
+	t := w.TileAt(anchor)
 	if t.Building != "expo" && t.Building != "concert" {
 		return failure("Only an Expo centre or Concert hall can host scheduled events.")
 	}
@@ -129,7 +129,7 @@ func CancelEvent(w *World, eventID int) Result {
 
 func plazaHasAccess(w *World, idx int) bool {
 	for _, j := range w.Adjacent(idx) {
-		nt := &w.Tiles[j]
+		nt := w.TileAt(j)
 		if Front(nt.Road) || nt.Building != "" || nt.PartOf > 0 {
 			return true
 		}
@@ -151,7 +151,10 @@ func nearbyPlazaOrParkBonus(w *World, a *Analysis, anchor int) float64 {
 				continue
 			}
 			nIdx := ny*w.Size + nx
-			nt := &w.Tiles[nIdx]
+			nt := w.TilePtr(nIdx)
+			if nt == nil {
+				continue
+			}
 			if nt.Surface == "plaza" && plazaHasAccess(w, nIdx) {
 				bonus += 3.0
 			} else if (nt.Building == "park" && a.Status[nIdx] != nil && a.Status[nIdx].Active) || nt.Surface == "trees" {
@@ -172,19 +175,19 @@ func AnalyzeTourism(w *World, a *Analysis) *TourismAnalysis {
 	}
 	landmarkCount := 0
 	appeal := 0.0
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b == "" {
-			continue
+			return
 		}
 		switch b {
 		case "hotel", "mall", "expo", "concert", "landmark", "marina":
 		default:
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil || !st.Active {
-			continue
+			return
 		}
 		switch b {
 		case "hotel":
@@ -213,7 +216,7 @@ func AnalyzeTourism(w *World, a *Analysis) *TourismAnalysis {
 			ta.Marinas++
 			appeal += 12 + nearbyPlazaOrParkBonus(w, a, i)*0.3
 		}
-	}
+	})
 	ta.Appeal = round1(math.Min(100, appeal))
 	for _, ev := range w.ScheduledEvents {
 		if ev.Status == "scheduled" && ev.Month >= w.Month {
@@ -269,21 +272,21 @@ func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *Civic
 	accessFactor += math.Min(0.35, float64(activeTransitLines)*0.12)
 
 	airports, privateJets := 0, 0
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b != "airport" && b != "privateJet" {
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil || !st.Active {
-			continue
+			return
 		}
 		if b == "airport" {
 			airports++
 		} else {
 			privateJets++
 		}
-	}
+	})
 	accessFactor += math.Min(0.45, float64(airports)*0.30)
 
 	cleanFactor := 1.0
@@ -345,7 +348,7 @@ func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *Civic
 		}
 		st := a.Status[ev.VenueTile]
 		// Verify the exact booked venue building still stands and is active!
-		if st == nil || !st.Active || w.Tiles[ev.VenueTile].Building != Key(ev.VenueType) || w.UnrestStage == "riot" {
+		if st == nil || !st.Active || w.TileAt(ev.VenueTile).Building != Key(ev.VenueType) || w.UnrestStage == "riot" {
 			ev.Status = "cancelled"
 			w.TourismReputation = math.Max(10, w.TourismReputation-8)
 			rep.CompletedEvents = append(rep.CompletedEvents, *ev)
@@ -402,13 +405,13 @@ func StepTourism(w *World, a *Analysis, transport *TransportReport, civic *Civic
 
 		remaining := maxMallGoods
 		perMall := maxMallGoods / float64(ta.Malls)
-		for i, t := range w.Tiles {
+		w.ForEachActiveTile(func(i int, t *Tile) {
 			if t.Building == "mall" && a.Status[i] != nil && a.Status[i].Active {
 				got := deliverGoods(w, a, goods, i, math.Min(perMall, remaining), "mall", true, -1)
 				mallGoodsSold += got
 				remaining -= got
 			}
-		}
+		})
 		mallRevenue = mallGoodsSold * 11.0
 		// Cap shop redirection to actual small-shop revenue so mall competition cannot deduct from taxes!
 		if shopRevenue > 0 && mallGoodsSold > 0 {

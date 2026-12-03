@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
+	"sync"
+	"sync/atomic"
 )
 
 // A cohort is booked for a home, but is not part of the city population until
@@ -124,9 +127,9 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 		k, exists := byAnchor[q.Gateway]
 		if !exists || r.Gateways[k].Kind != q.Kind {
 			reason = "Gateway removed"
-		} else if w.Tiles[q.Home].Building != "home" {
+		} else if w.TileAt(q.Home).Building != "home" {
 			reason = "Home removed"
-		} else if w.Tiles[q.Home].Pop >= HomeCapacity(w, a, q.Home) {
+		} else if w.TileAt(q.Home).Pop >= HomeCapacity(w, a, q.Home) {
 			reason = "Home full"
 		}
 		if reason != "" {
@@ -145,9 +148,7 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 	}
 	router := newGoodsRouter(w)
 	router.car = true
-	if len(a.RoadLabels) == w.CellCount() {
-		router.labels = a.RoadLabels
-	}
+	router.ensureLabels(a)
 	for _, g := range gateways {
 		if g.Kind == "roadCheckpoint" {
 			router.frontages[g.Anchor] = g.Cells
@@ -160,14 +161,48 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 	}
 	sort.Ints(homes)
 	// When multiple homes/cohorts query the same gateway, precompute one road
-	// shortest-path tree per eligible gateway instead of O(homes) Dijkstras.
+	// shortest-path tree per eligible gateway in parallel over the compact road graph.
 	useGatewayTrees := len(homes)+len(queue) >= 4
 	var gwTrees []*gatewayTree
 	if useGatewayTrees {
 		gwTrees = make([]*gatewayTree, len(gateways))
+		eligibleIdx := make([]int, 0, len(gateways))
+		gwStarts := make([][]int, len(gateways))
 		for k, g := range gateways {
 			if g.Eligible {
-				gwTrees[k] = router.treeFrom(g.Anchor)
+				gwStarts[k] = router.frontage(g.Anchor)
+				if len(gwStarts[k]) > 0 {
+					eligibleIdx = append(eligibleIdx, k)
+				}
+			}
+		}
+		if len(eligibleIdx) > 0 {
+			graph := router.compactGraph()
+			workers := minInt(len(eligibleIdx), runtime.GOMAXPROCS(0))
+			if workers <= 1 || graph.nodeCount < 256 {
+				h := make(routeHeap, 0, minInt(graph.nodeCount, 1024))
+				for _, k := range eligibleIdx {
+					gwTrees[k] = graph.treeFromWithHeap(gwStarts[k], &h)
+				}
+			} else {
+				var next uint32
+				var wg sync.WaitGroup
+				wg.Add(workers)
+				for wi := 0; wi < workers; wi++ {
+					go func() {
+						defer wg.Done()
+						h := make(routeHeap, 0, minInt(graph.nodeCount, 1024))
+						for {
+							idx := int(atomic.AddUint32(&next, 1) - 1)
+							if idx >= len(eligibleIdx) {
+								return
+							}
+							k := eligibleIdx[idx]
+							gwTrees[k] = graph.treeFromWithHeap(gwStarts[k], &h)
+						}
+					}()
+				}
+				wg.Wait()
 			}
 		}
 	}
@@ -318,7 +353,7 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 						r.TransitFares += float64(n * transit.fares[id])
 					}
 				}
-				w.Tiles[q.Home].Pop += n
+				w.MutTile(q.Home).Pop += n
 				population += n
 				RecordArrival(movement, q.Home, n)
 				q.Waiting -= n

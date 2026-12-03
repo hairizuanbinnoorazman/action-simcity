@@ -71,7 +71,7 @@ h1{font:500 22px/1.2 Manrope,system-ui;margin:8px 0 6px;letter-spacing:-0.6px}
 #tool-info .hover-status.bad{color:#f39282}
 #minimap{width:130px;height:130px;border:3px solid #263b3f;border-radius:6px;pointer-events:auto;cursor:crosshair}
 body[data-map-size="256"] #minimap{width:180px;height:180px}
-body[data-map-size="512"] #minimap{width:200px;height:200px}
+body[data-map-size="512"] #minimap,body[data-map-size="1024"] #minimap,body[data-map-size="2048"] #minimap,body[data-map-size="4096"] #minimap,body[data-map-size="8192"] #minimap,body[data-map-size="16384"] #minimap{width:200px;height:200px}
 #toast{position:absolute;bottom:164px;left:50%;transform:translateX(-50%);background:#12242cf7;border:1px solid #6d8c77;border-radius:7px;padding:10px 16px;font-size:12px;max-width:85%;opacity:0;transition:opacity .15s;pointer-events:none;z-index:10;box-shadow:0 6px 20px #0d181e66}
 #toast.show{opacity:1}
 

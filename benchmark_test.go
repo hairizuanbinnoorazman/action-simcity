@@ -22,10 +22,41 @@ func BenchmarkLiveDense128Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWo
 func BenchmarkLiveDense256Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWorld(256)) }
 func BenchmarkLiveDense512Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWorld(512)) }
 
+// Sparse large-map scale-invariance ladder: identical 128×128 urban core (~8,100 buildings)
+// placed on 1024, 2048, 4096, 8192, and 16384 square grids (up to 268.4M total cells).
+func BenchmarkLiveSparse1024Core128(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(1024, 128)) }
+func BenchmarkLiveSparse2048Core128(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(2048, 128)) }
+func BenchmarkLiveSparse4096Core128(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(4096, 128)) }
+func BenchmarkLiveSparse8192Core128(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(8192, 128)) }
+func BenchmarkLiveSparse16384Core128(b *testing.B) { benchmarkLiveStepWorld(b, districtWorld(16384, 128)) }
+
+// Sparse metropolis stress tests: 256×256 active urban core (~32,500 buildings) on 1024..16384 maps.
+func BenchmarkLiveSparse1024Core256(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(1024, 256)) }
+func BenchmarkLiveSparse4096Core256(b *testing.B)  { benchmarkLiveStepWorld(b, districtWorld(4096, 256)) }
+func BenchmarkLiveSparse16384Core256(b *testing.B) { benchmarkLiveStepWorld(b, districtWorld(16384, 256)) }
+
 func benchmarkLiveStepWorld(b *testing.B, w *World) {
 	a := Analyze(w)
 	for i := 0; i < 3; i++ {
 		a = StepWithAnalysis(w, a)
+	}
+	var profile *os.File
+	if path := os.Getenv("CITY_BENCHMARK_TIMED_CPU"); path != "" {
+		var err error
+		profile, err = os.Create(path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err = pprof.StartCPUProfile(profile); err != nil {
+			profile.Close()
+			b.Fatal(err)
+		}
+		defer func() {
+			if profile != nil {
+				pprof.StopCPUProfile()
+				profile.Close()
+			}
+		}()
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -33,6 +64,14 @@ func benchmarkLiveStepWorld(b *testing.B, w *World) {
 		a = StepWithAnalysis(w, a)
 	}
 	b.StopTimer()
+	if profile != nil {
+		pprof.StopCPUProfile()
+		if err := profile.Close(); err != nil {
+			b.Fatal(err)
+		}
+		profile = nil
+	}
+	b.ReportMetric(float64(w.ActiveChunkCount()), "chunks")
 	finishBenchmarkWorld(b, w, false)
 }
 

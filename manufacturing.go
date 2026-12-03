@@ -51,7 +51,7 @@ func AnalyzeFactories(w *World, a *Analysis) map[int]FactoryStorage {
 	stocks := factoryStocks(w)
 	result := map[int]FactoryStorage{}
 	for i, st := range a.Status {
-		t := w.Tiles[i]
+		t := w.TileAt(i)
 		if t.Building != "factory" {
 			continue
 		}

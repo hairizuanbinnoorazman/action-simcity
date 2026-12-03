@@ -98,10 +98,9 @@ func buildingSector(kind Key) string {
 }
 
 func demographicBreakdown(w *World) (total, workingAge, laborForce, notInLF, students, retired int) {
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building != "home" || t.Pop <= 0 {
-			continue
+			return
 		}
 		p := t.Pop
 		lf := (p + 1) / 2
@@ -116,7 +115,7 @@ func demographicBreakdown(w *World) (total, workingAge, laborForce, notInLF, stu
 		workingAge += lf + nonLF
 		students += ch
 		retired += ret
-	}
+	})
 	return
 }
 
@@ -147,18 +146,18 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 
 	compSectorJobs := map[int]map[string]int{}
 	sectorPositions := map[string]int{}
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b == "" {
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil || !st.Active || st.Component < 0 {
-			continue
+			return
 		}
-		jobs := BuildingJobs(w, w.Tiles[i])
+		jobs := BuildingJobs(w, *t)
 		if jobs <= 0 {
-			continue
+			return
 		}
 		sec := buildingSector(b)
 		if sec == "" {
@@ -170,7 +169,7 @@ func computeLabor(w *World, a *Analysis, transport *TransportReport, meanEdu flo
 		compSectorJobs[st.Component][sec] += jobs
 		sectorPositions[sec] += jobs
 		rep.TotalPositions += jobs
-	}
+	})
 
 	// Compute skill-mismatch unfilled cap per sector (aerospace & high-skill sectors leave vacancies if under-educated!).
 	sectorMismatch := map[string]int{}
@@ -359,8 +358,7 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 	// 3. Utility failures on occupied homes
 	utilityAffected := 0
 	worstHome := -1
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building == "home" && t.Pop > 0 {
 			st := a.Status[i]
 			if st == nil || !st.Power || !st.Water || !st.Sewer {
@@ -370,7 +368,7 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 				}
 			}
 		}
-	}
+	})
 	if utilityAffected > 0 {
 		share := float64(utilityAffected) / float64(rep.TotalPopulation)
 		contrib := math.Min(22, share*26)
@@ -523,12 +521,11 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 	if stage != "calm" {
 		loc := worstHome
 		if loc < 0 {
-			for i := range w.Tiles {
-				if w.Tiles[i].Building == "home" && w.Tiles[i].Pop > 0 {
+			w.ForEachActiveTile(func(i int, t *Tile) {
+				if loc < 0 && t.Building == "home" && t.Pop > 0 {
 					loc = i
-					break
 				}
-			}
+			})
 		}
 		causeNames := make([]string, 0, minInt(3, len(grievances)))
 		for _, g := range grievances[:minInt(3, len(grievances))] {
@@ -550,8 +547,11 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 		} else if stage == "riot" {
 			mitigation := 1.0 - policeRatio*0.55
 			damageCost = math.Round(float64(participants)*4.5*mitigation + 60*mitigation)
-			if loc >= 0 && w.Tiles[loc].Building == "home" && w.Tiles[loc].Fire == 0 && policeRatio < 0.75 {
-				w.Tiles[loc].Fire = 1
+			if loc >= 0 && policeRatio < 0.75 {
+				lt := w.TileAt(loc)
+				if lt.Building == "home" && lt.Fire == 0 {
+					w.MutTile(loc).Fire = 1
+				}
 			}
 			w.Message = "RIOT: unresolved grievances escalated! Address root causes (jobs, utilities, food, taxes or pollution) and deploy services."
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sort"
 )
 
 const freightStorage = 48.0
@@ -60,25 +61,37 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 			out.NextPositions[o.ID] = position
 		}
 	}
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building == "freightTerminal" {
 			out.Terminals = append(out.Terminals, FreightTerminalAnalysis{Tile: i, Reason: a.Status[i].Reason})
 		}
-	}
+	})
 	if len(out.Terminals) == 0 {
 		return nil
 	}
 	out.catchments = freightCatchments(w, a)
 	out.Assignments = out.catchments
-	labels, _ := Components(w, func(t *Tile) bool { return t.Track == "rail" })
+	var labels []int
+	var sparseLabels map[int]int
+	if w.IsSparse() {
+		sparseLabels, _ = sparseComponentsWithEdges(w, func(t *Tile) bool { return t.Track == "rail" }, nil)
+	} else {
+		labels, _ = Components(w, func(t *Tile) bool { return t.Track == "rail" })
+	}
 	components := map[int]int{}
 	members := map[int]int{}
 	for _, t := range out.Terminals {
 		if a.Status[t.Tile].Active {
 			for _, nb := range w.Adjacent(t.Tile) {
-				if w.Tiles[nb].Track == "rail" {
-					components[t.Tile] = labels[nb]
-					members[labels[nb]]++
+				if nt := w.TilePtr(nb); nt != nil && nt.Track == "rail" {
+					cid := -1
+					if sparseLabels != nil {
+						cid = sparseLabels[nb]
+					} else {
+						cid = labels[nb]
+					}
+					components[t.Tile] = cid
+					members[cid]++
 					break
 				}
 			}
@@ -86,7 +99,7 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 	}
 	factories, shops := map[int]int{}, map[int]int{}
 	for building, owner := range out.catchments {
-		if w.Tiles[building].Building == "factory" {
+		if w.TileAt(building).Building == "factory" {
 			factories[owner]++
 		} else {
 			shops[owner]++
@@ -112,6 +125,61 @@ func AnalyzeFreight(w *World, a *Analysis) *FreightAnalysis {
 // Assign factories and shops to their nearest supplied terminal over actual roads.
 // Sorted terminal seeds make equal-distance choices deterministic.
 func freightCatchments(w *World, a *Analysis) map[int]int {
+	if w.IsSparse() {
+		owner := map[int]int{}
+		distance := map[int]int{}
+		queue := []int{}
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			st := a.Status[i]
+			if t.Building != "freightTerminal" || st == nil || !st.Active {
+				return
+			}
+			for _, road := range w.Adjacent(i) {
+				if rt := w.TilePtr(road); rt != nil && Front(rt.Road) {
+					if _, seen := owner[road]; !seen {
+						owner[road] = i
+						distance[road] = 0
+						queue = append(queue, road)
+					}
+				}
+			}
+		})
+		for q := 0; q < len(queue); q++ {
+			cur := queue[q]
+			ct := w.TileAt(cur)
+			d := distance[cur]
+			ow := owner[cur]
+			for _, nb := range w.Adjacent(cur) {
+				if _, seen := owner[nb]; seen {
+					continue
+				}
+				if nt := w.TilePtr(nb); nt != nil && RoadConnection(ct, *nt) {
+					owner[nb] = ow
+					distance[nb] = d + 1
+					queue = append(queue, nb)
+				}
+			}
+		}
+		out := map[int]int{}
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			st := a.Status[i]
+			if st == nil || !st.Active || (t.Building != "shop" && t.Building != "factory") {
+				return
+			}
+			best, dist := -1, w.CellCount()+1
+			for _, road := range BuildingAdjacent(w, i) {
+				if rt := w.TilePtr(road); rt != nil && Front(rt.Road) {
+					if ow, ok := owner[road]; ok && distance[road] < dist {
+						best, dist = ow, distance[road]
+					}
+				}
+			}
+			if best >= 0 {
+				out[i] = best
+			}
+		})
+		return out
+	}
 	owner, distance := make([]int, w.CellCount()), make([]int, w.CellCount())
 	for i := range owner {
 		owner[i] = -1
@@ -168,12 +236,11 @@ func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightRepo
 		goods = newGoodsReport(w)
 	}
 	hasTerminal := false
-	for _, t := range w.Tiles {
+	w.ForEachActiveTile(func(_ int, t *Tile) {
 		if t.Building == "freightTerminal" {
 			hasTerminal = true
-			break
 		}
-	}
+	})
 	if !hasTerminal && w.Freight == nil {
 		return nil
 	}
@@ -192,9 +259,10 @@ func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightRepo
 			order.Remaining = len(order.Path) - 1 - freightNextPosition(w, order)
 		}
 		if !order.Blocked && order.Remaining == 0 {
-			amount := math.Min(order.Amount, math.Min(freightThroughput-unloaded[order.To], freightStorage-w.Tiles[order.To].CargoGoods))
+			toTile := w.MutTile(order.To)
+			amount := math.Min(order.Amount, math.Min(freightThroughput-unloaded[order.To], freightStorage-toTile.CargoGoods))
 			if amount > 0 {
-				w.Tiles[order.To].CargoGoods += amount
+				toTile.CargoGoods += amount
 				order.Amount -= amount
 				unloaded[order.To] += amount
 				r.Unloaded += amount
@@ -207,28 +275,29 @@ func AdvanceFreight(w *World, a *Analysis, reports ...*GoodsReport) *FreightRepo
 	w.Freight.Orders = pending
 
 	used := map[int]float64{}
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building != "shop" || a.Status[i] == nil || !a.Status[i].Active {
-			continue
+			return
 		}
 		terminal, ok := r.catchments[i]
 		if !ok {
-			continue
+			return
 		}
 		path, minutes := goods.router.path(terminal, i)
 		if len(path) == 0 {
-			continue
+			return
 		}
-		amount := math.Min(ShopDemand(t), math.Min(w.Tiles[terminal].CargoGoods, freightThroughput-used[terminal]))
+		termTile := w.MutTile(terminal)
+		amount := math.Min(ShopDemand(*t), math.Min(termTile.CargoGoods, freightThroughput-used[terminal]))
 		if amount <= 0 {
-			continue
+			return
 		}
-		w.Tiles[terminal].CargoGoods -= amount
+		termTile.CargoGoods -= amount
 		used[terminal] += amount
 		goods.shopSales[i] += amount
 		r.RailSales += amount
 		recordGoodsMovement(goods, terminal, i, amount, "rail last mile", path, minutes)
-	}
+	})
 	return r
 }
 
@@ -250,23 +319,30 @@ func DispatchFreight(w *World, a *Analysis, available map[int]float64, r *Freigh
 	for _, order := range w.Freight.Orders {
 		reserved[order.To] += order.Amount
 	}
-	for i := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		st := a.Status[i]
 		if st == nil || !st.Active {
-			continue
+			return
 		}
-		if w.Tiles[i].Building == "shop" {
+		if t.Building == "shop" {
 			if terminal, ok := r.catchments[i]; ok {
-				demand[terminal] += ShopDemand(w.Tiles[i])
+				demand[terminal] += ShopDemand(*t)
 			}
 		}
-		if w.Tiles[i].Building == "freightTerminal" {
+		if t.Building == "freightTerminal" {
 			terminals = append(terminals, i)
 		}
+	})
+	factoriesSorted := make([]int, 0, len(available))
+	for factory, amt := range available {
+		if amt > 0 {
+			factoriesSorted = append(factoriesSorted, factory)
+		}
 	}
+	sort.Ints(factoriesSorted)
 	loaded := copyMap(r.handled)
 	for _, to := range terminals {
-		target := &w.Tiles[to]
+		target := w.TileAt(to)
 		need := math.Min(freightStorage, 2*math.Max(0, demand[to]-production[to])) - target.CargoGoods - reserved[to]
 		for _, from := range terminals {
 			if from == to || need <= 1e-7 {
@@ -286,7 +362,7 @@ func DispatchFreight(w *World, a *Analysis, available map[int]float64, r *Freigh
 			requested := amount
 			amount = 0
 			// Draw only located factory stock, including earlier output, once, with a drayage path.
-			for factory := range w.Tiles {
+			for _, factory := range factoriesSorted {
 				if r.catchments[factory] != from || available[factory] <= 0 {
 					continue
 				}
@@ -316,16 +392,17 @@ func DispatchFreight(w *World, a *Analysis, available map[int]float64, r *Freigh
 			r.Blocked++
 		}
 	}
-	for _, t := range w.Tiles {
+	w.ForEachActiveTile(func(_ int, t *Tile) {
 		r.Stored += t.CargoGoods
-	}
+	})
 }
 
 // Demolition salvages local stock and incoming reservations before a replacement
 // terminal can inherit them. Cargo that has already left this source keeps moving.
 func removeFreightTerminal(w *World, at int) {
-	w.Goods += w.Tiles[at].CargoGoods
-	w.Tiles[at].CargoGoods = 0
+	t := w.MutTile(at)
+	w.Goods += t.CargoGoods
+	t.CargoGoods = 0
 	if w.Freight == nil {
 		return
 	}
@@ -351,7 +428,7 @@ func validateFreight(w *World) error {
 	seen := map[int]bool{}
 	reserved := map[int]float64{}
 	for _, o := range f.Orders {
-		if o.ID < 1 || o.ID >= f.NextID || seen[o.ID] || !w.validTile(o.From) || !w.validTile(o.To) || o.From == o.To || w.Tiles[o.To].Building != "freightTerminal" || !finite(o.Amount) || o.Amount <= 0 || o.Amount > freightThroughput || len(o.Path) < 2 || len(o.Path) > w.CellCount() || o.Remaining < 0 || o.Remaining > len(o.Path) {
+		if o.ID < 1 || o.ID >= f.NextID || seen[o.ID] || !w.validTile(o.From) || !w.validTile(o.To) || o.From == o.To || w.TileAt(o.To).Building != "freightTerminal" || !finite(o.Amount) || o.Amount <= 0 || o.Amount > freightThroughput || len(o.Path) < 2 || len(o.Path) > w.CellCount() || o.Remaining < 0 || o.Remaining > len(o.Path) {
 			return fmt.Errorf("invalid freight order")
 		}
 		seen[o.ID] = true
@@ -369,7 +446,7 @@ func validateFreight(w *World) error {
 		reserved[o.To] += o.Amount
 	}
 	for to, amount := range reserved {
-		if amount+w.Tiles[to].CargoGoods > freightStorage+1e-7 {
+		if amount+w.TileAt(to).CargoGoods > freightStorage+1e-7 {
 			return fmt.Errorf("overbooked freight storage")
 		}
 	}

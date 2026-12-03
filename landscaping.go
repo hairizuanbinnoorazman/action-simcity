@@ -30,13 +30,14 @@ func TileElevation(t Tile) int {
 }
 
 func maxSlopeAt(w *World, i int) int {
-	e := TileElevation(w.Tiles[i])
+	e := TileElevation(w.TileAt(i))
 	m := 0
 	for _, j := range w.Adjacent(i) {
-		if w.Tiles[j].Terrain == "water" {
+		nt := w.TileAt(j)
+		if nt.Terrain == "water" {
 			continue
 		}
-		d := TileElevation(w.Tiles[j]) - e
+		d := TileElevation(nt) - e
 		if d < 0 {
 			d = -d
 		}
@@ -49,7 +50,7 @@ func maxSlopeAt(w *World, i int) int {
 
 func adjacentToNavigableWater(w *World, i int) bool {
 	for _, j := range w.Adjacent(i) {
-		if w.Tiles[j].Terrain == "water" {
+		if w.TileAt(j).Terrain == "water" {
 			return true
 		}
 	}
@@ -61,27 +62,27 @@ func hasUtilityLayer(t Tile) bool {
 }
 
 func terrainConflicts(w *World, i, newElev int, newTerrain string) (bool, string, bool, bool) {
-	t := &w.Tiles[i]
+	t := w.TileAt(i)
 	if t.Building != "" || t.PartOf > 0 {
 		return true, "Clear buildings before grading this tile.", false, true
 	}
 	if t.Road != "" || t.Track != "" {
 		return true, "Remove road/track before grading this tile to avoid impossible grades.", false, true
 	}
-	oldElev := TileElevation(*t)
-	utilConflict := hasUtilityLayer(*t) && (newTerrain == "water" || newElev < oldElev)
+	oldElev := TileElevation(t)
+	utilConflict := hasUtilityLayer(t) && (newTerrain == "water" || newElev < oldElev)
 	// Prevent creating abrupt cliffs adjacent to existing roads/tracks/buildings (always checked, even when excavating water!).
 	for _, j := range w.Adjacent(i) {
-		n := &w.Tiles[j]
+		n := w.TileAt(j)
 		if n.Road != "" || n.Track != "" || n.Building != "" || n.PartOf > 0 {
-			diff := TileElevation(*n) - newElev
+			diff := TileElevation(n) - newElev
 			if diff < 0 {
 				diff = -diff
 			}
 			if diff > 1 && newTerrain != "water" {
 				return true, "Grading would create a cliff (>1 level) beside an existing road, track or building.", utilConflict, true
 			}
-			if newTerrain == "water" && TileElevation(*n) > 1 {
+			if newTerrain == "water" && TileElevation(n) > 1 {
 				return true, "Cannot excavate water directly beneath a high cliff beside an existing structure.", utilConflict, true
 			}
 		}
@@ -134,8 +135,8 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 					continue
 				}
 				idx := ty*w.Size + tx
-				t := &w.Tiles[idx]
-				if t.Terrain == "water" || TileElevation(*t) > 1 {
+				t := w.TileAt(idx)
+				if t.Terrain == "water" || TileElevation(t) > 1 {
 					continue
 				}
 				if blocked, _, _, _ := terrainConflicts(w, idx, -1, "water"); blocked {
@@ -165,7 +166,7 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 				continue
 			}
 			idx := ty*w.Size + tx
-			t := &w.Tiles[idx]
+			t := w.TileAt(idx)
 			if def.Kind == "landscape" {
 				if tool == "clearLandscape" {
 					if t.Surface == "" {
@@ -214,7 +215,7 @@ func planTerrainBrush(w *World, x, y, radius int, tool string, targetElevation i
 				}
 				continue
 			}
-			oldElev := TileElevation(*t)
+			oldElev := TileElevation(t)
 			if isPond {
 				if t.Surface == "pond" && oldElev == 0 {
 					if p.Reason == "" {
@@ -285,8 +286,8 @@ func PreviewTerrain(w *World, x, y, radius int, tool string, targetElevation int
 }
 
 func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, canalConnected bool) (int, string, bool, bool, string, bool, bool) {
-	t := &w.Tiles[idx]
-	cur := TileElevation(*t)
+	t := w.TileAt(idx)
+	cur := TileElevation(t)
 	newElev := cur
 	newTerrain := t.Terrain
 	isPond := false
@@ -295,7 +296,7 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, c
 		if t.Terrain == "water" {
 			// Guard against deleting river channels directly under waterfront terminals/ports.
 			for _, j := range w.Adjacent(idx) {
-				nb := w.Tiles[AnchorIndex(w, j)].Building
+				nb := w.TileAt(AnchorIndex(w, j)).Building
 				if nb == "ferryTerminal" || nb == "marina" || nb == "cargoPort" || nb == "passengerPort" {
 					return cur, t.Terrain, false, false, "Cannot reclaim water directly beside an active waterfront terminal or port.", false, true
 				}
@@ -339,8 +340,9 @@ func computeTerrainTarget(w *World, idx int, tool string, targetElevation int, c
 		}
 		sum, cnt := cur, 1
 		for _, j := range w.Adjacent(idx) {
-			if w.Tiles[j].Terrain != "water" {
-				sum += TileElevation(w.Tiles[j])
+			nt := w.TileAt(j)
+			if nt.Terrain != "water" {
+				sum += TileElevation(nt)
 				cnt++
 			}
 		}
@@ -378,7 +380,7 @@ func ApplyTerrain(w *World, x, y, radius int, tool string, targetElevation int) 
 	def := catalog.Tools[tool]
 	cutConduits := 0
 	for _, e := range edits {
-		t := &w.Tiles[e.idx]
+		t := w.MutTile(e.idx)
 		if t.Zone != "" {
 			if e.isLandscape || e.isPond || e.newTerrain == "water" {
 				clearZone(t)
@@ -416,27 +418,27 @@ func ApplyTerrain(w *World, x, y, radius int, tool string, targetElevation int) 
 
 func gradeTooSteepForNetwork(w *World, x, y int, kind string) bool {
 	idx := y*w.Size + x
-	t := &w.Tiles[idx]
+	t := w.TileAt(idx)
 	if t.Terrain == "water" || kind == "metro" {
 		return false
 	}
-	elev := TileElevation(*t)
+	elev := TileElevation(t)
 	// Reject building roads/rail on steep cliff tiles (>1 level drop) or cliff-to-river (>1 above water)!
 	if maxSlopeAt(w, idx) > 1 {
 		return true
 	}
 	for _, j := range w.Adjacent(idx) {
-		n := &w.Tiles[j]
+		n := w.TileAt(j)
 		if n.Terrain == "water" {
 			if elev > 1 {
 				return true
 			}
 			continue
 		}
-		if (kind == "rail" || kind == "lrt") && n.Track == Key(kind) && absInt(TileElevation(*n)-elev) > 1 {
+		if (kind == "rail" || kind == "lrt") && n.Track == Key(kind) && absInt(TileElevation(n)-elev) > 1 {
 			return true
 		}
-		if (IsRoad(Key(kind)) || kind == "sharedPath") && (IsRoad(n.Road) || n.Road == "sharedPath") && absInt(TileElevation(*n)-elev) > 1 {
+		if (IsRoad(Key(kind)) || kind == "sharedPath") && (IsRoad(n.Road) || n.Road == "sharedPath") && absInt(TileElevation(n)-elev) > 1 {
 			return true
 		}
 	}

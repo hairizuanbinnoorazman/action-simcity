@@ -97,8 +97,17 @@ func LoadWorld(data []byte) (*World, error) {
 }
 func ValidateWorld(w *World) error {
 	bad := func(s string) error { return fmt.Errorf("invalid save: %s", s) }
-	if w.Version != 1 || !supportedMapSize(w.Size) || len(w.Tiles) != w.CellCount() {
+	if w.Version != 1 || !supportedMapSize(w.Size) {
 		return bad("unsupported map/version")
+	}
+	if w.Size < SparseMapThreshold {
+		if len(w.Tiles) != w.CellCount() {
+			return bad("unsupported map/version")
+		}
+	} else {
+		if len(w.Tiles) != 0 && len(w.Tiles) != w.CellCount() {
+			return bad("unsupported map/version")
+		}
 	}
 	if w.UtilityVersion != 0 && w.UtilityVersion != 1 {
 		return bad("utility version")
@@ -118,45 +127,59 @@ func ValidateWorld(w *World) error {
 		return bad("unrest stage")
 	}
 	expectedParts := map[int]int{}
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	var tileErr error
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if tileErr != nil {
+			return
+		}
 		if t.Terrain != "land" && t.Terrain != "water" {
-			return bad("terrain")
+			tileErr = bad("terrain")
+			return
 		}
 		if t.Elevation < MinElevation || t.Elevation > MaxElevation {
-			return bad("elevation")
+			tileErr = bad("elevation")
+			return
 		}
 		if t.Terrain == "land" && t.Elevation < 0 {
-			return bad("land elevation below zero")
+			tileErr = bad("land elevation below zero")
+			return
 		}
 		if t.Terrain == "water" && t.Elevation > 0 {
-			return bad("water elevation above zero")
+			tileErr = bad("water elevation above zero")
+			return
 		}
 		if !isSurfaceKey(t.Surface) {
-			return bad("surface")
+			tileErr = bad("surface")
+			return
 		}
 		if t.Surface != "" && (t.Terrain == "water" || t.Building != "" || t.PartOf > 0 || t.Road != "" || (t.Track != "" && t.Track != "metro")) {
-			return bad("surface on occupied/water tile")
+			tileErr = bad("surface on occupied/water tile")
+			return
 		}
 		if !finite(t.SoilPollution) || t.SoilPollution < 0 || t.SoilPollution > 100 {
-			return bad("soil pollution")
+			tileErr = bad("soil pollution")
+			return
 		}
 		if t.Road != "" && !IsRoad(t.Road) && t.Road != "sharedPath" {
-			return bad("road")
+			tileErr = bad("road")
+			return
 		}
 		if t.Track != "" && !isTrackKey(t.Track) {
-			return bad("track")
+			tileErr = bad("track")
+			return
 		}
 		if t.Building != "" {
 			tool, ok := catalog.Tools[string(t.Building)]
 			if !ok || tool.Kind != "" || t.Building == "inspect" || t.Building == "bulldoze" {
-				return bad("building")
+				tileErr = bad("building")
+				return
 			}
 			fw, fh := ToolFootprint(string(t.Building))
 			if fw > 1 || fh > 1 {
 				ax, ay := i%w.Size, i/w.Size
 				if ax+fw > w.Size || ay+fh > w.Size {
-					return bad("building footprint out of bounds")
+					tileErr = bad("building footprint out of bounds")
+					return
 				}
 				baseElev := TileElevation(*t)
 				for dy := 0; dy < fh; dy++ {
@@ -166,10 +189,12 @@ func ValidateWorld(w *World) error {
 						}
 						ci := (ay+dy)*w.Size + (ax + dx)
 						if expectedParts[ci] != 0 {
-							return bad("overlapping multi-cell building")
+							tileErr = bad("overlapping multi-cell building")
+							return
 						}
-						if TileElevation(w.Tiles[ci]) != baseElev {
-							return bad("uneven multi-cell footprint")
+						if TileElevation(w.TileAt(ci)) != baseElev {
+							tileErr = bad("uneven multi-cell footprint")
+							return
 						}
 						expectedParts[ci] = i + 1
 					}
@@ -177,46 +202,61 @@ func ValidateWorld(w *World) error {
 			}
 		}
 		if t.Building != "" && (t.Terrain == "water" || t.Road != "" || t.PartOf != 0 || t.Track != "" && t.Track != "metro") {
-			return bad("occupied building tile")
+			tileErr = bad("occupied building tile")
+			return
 		}
 		if t.PartOf > 0 && (t.Terrain == "water" || t.Road != "" || t.Building != "" || t.Pop != 0 || t.Track != "" && t.Track != "metro") {
-			return bad("occupied footprint tile")
+			tileErr = bad("occupied footprint tile")
+			return
 		}
 		if t.Track == "tram" && !Front(t.Road) {
-			return bad("tram road")
+			tileErr = bad("tram road")
+			return
 		}
 		if t.Track != "" && t.Track != "metro" && t.Track != "tram" && t.Road != "" && !LevelCrossing(*t) {
-			return bad("reserved rail corridor")
+			tileErr = bad("reserved rail corridor")
+			return
 		}
 		if t.Pop < 0 || t.Pop > 100 || t.Pop > 0 && t.Building != "home" {
-			return bad("population")
+			tileErr = bad("population")
+			return
 		}
 		if t.U > 63 {
-			return bad("utility bits")
+			tileErr = bad("utility bits")
+			return
 		}
 		for _, field := range utilityFields {
 			if UtilityLevel(*t, field) > 2 {
-				return bad("utility level")
+				tileErr = bad("utility level")
+				return
 			}
 		}
 		if !finite(t.Energy) || t.Energy < 0 || t.Energy > 24 || t.Energy != 0 && t.Building != "battery" {
-			return bad("battery")
+			tileErr = bad("battery")
+			return
 		}
 		if !finite(t.CargoGoods) || t.CargoGoods < 0 || t.CargoGoods > freightStorage || t.CargoGoods != 0 && t.Building != "freightTerminal" {
-			return bad("freight storage")
+			tileErr = bad("freight storage")
+			return
 		}
 		if !finite(t.StoredWater) || t.StoredWater < 0 || t.StoredWater > 24 || t.StoredWater != 0 && t.Building != "tank" {
-			return bad("water storage")
+			tileErr = bad("water storage")
+			return
 		}
 		if !finite(t.Education) || t.Education < 0 || t.Education > 100 || t.Education != 0 && t.Building != "home" {
-			return bad("education")
+			tileErr = bad("education")
+			return
 		}
 		if t.Fire < 0 || t.Fire > 3 || t.Fire > 0 && t.Building != "home" {
-			return bad("fire")
+			tileErr = bad("fire")
+			return
 		}
 		if w.UtilityVersion == 0 && Front(t.Road) {
 			BundleRoad(t)
 		}
+	})
+	if tileErr != nil {
+		return tileErr
 	}
 	if err := validateImmigration(w); err != nil {
 		return err
@@ -248,8 +288,19 @@ func ValidateWorld(w *World) error {
 	if err := validateFreight(w); err != nil {
 		return err
 	}
-	for i := range w.Tiles {
-		if w.Tiles[i].PartOf != expectedParts[i] {
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if tileErr != nil {
+			return
+		}
+		if t.PartOf != expectedParts[i] {
+			tileErr = bad("multi-cell footprint mismatch")
+		}
+	})
+	if tileErr != nil {
+		return tileErr
+	}
+	for ci, anchor := range expectedParts {
+		if w.TileAt(ci).PartOf != anchor {
 			return bad("multi-cell footprint mismatch")
 		}
 	}

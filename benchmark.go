@@ -48,6 +48,52 @@ func denseWorld(size int) *World {
 	return w
 }
 
+// districtWorld builds a dense span×span active urban district on a size×size map
+// (works identically for dense <=512 and sparse 1024..16384 maps).
+func districtWorld(size, span int) *World {
+	if span > size {
+		span = size
+	}
+	w := newWorld(size)
+	w.Money = 1e8
+	w.Food = 1e6
+	y0 := (size - span) / 2
+	placed := 0
+	for dy := 0; dy < span; dy++ {
+		y := y0 + dy
+		for x := 0; x < span; x++ {
+			i := y*w.Size + x
+			if w.TileAt(i).Terrain == "water" {
+				continue
+			}
+			t := w.MutTile(i)
+			if dy%2 == 0 || x == 1 {
+				t.Road = "road"
+				for _, field := range utilityFields {
+					SetUtility(t, field, 2)
+				}
+			} else {
+				switch placed % 20 {
+				case 0:
+					t.Building = "power"
+				case 1:
+					t.Building = "water"
+				case 2:
+					t.Building = "farm"
+				case 3:
+					t.Building = "factory"
+				case 4:
+					t.Building = "shop"
+				default:
+					t.Building = "home"
+				}
+				placed++
+			}
+		}
+	}
+	return w
+}
+
 // Preserve the dense workload while adding a serviced metro corridor. This is
 // still a synthetic stress case, not evidence of a sustainable large city.
 func DenseTransitWorld() *World {

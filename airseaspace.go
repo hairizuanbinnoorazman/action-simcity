@@ -51,7 +51,7 @@ func WaterComponents(w *World) ([]int, []bool) {
 
 func adjacentWaterComponent(w *World, waterLabels []int, waterExt []bool, anchor int) (int, bool) {
 	for _, j := range BuildingAdjacent(w, anchor) {
-		if w.Tiles[j].Terrain == "water" && waterLabels[j] >= 0 {
+		if w.TileAt(j).Terrain == "water" && j < len(waterLabels) && waterLabels[j] >= 0 {
 			id := waterLabels[j]
 			return id, waterExt[id]
 		}
@@ -62,8 +62,123 @@ func adjacentWaterComponent(w *World, waterLabels []int, waterExt []bool, anchor
 // Check all berths: a nearby enclosed water component must not hide an open one.
 func hasExternalWaterAccess(w *World, labels []int, external []bool, anchor int) bool {
 	for _, j := range BuildingAdjacent(w, anchor) {
-		if w.Tiles[j].Terrain == "water" && labels[j] >= 0 && external[labels[j]] {
+		if w.TileAt(j).Terrain == "water" && j < len(labels) && labels[j] >= 0 && external[labels[j]] {
 			return true
+		}
+	}
+	return false
+}
+
+// WaterIndex provides O(1)/O(Active) water connectivity queries for both dense (<=512)
+// and sparse (>=1024) maps without scanning millions of untouched river cells.
+type WaterIndex struct {
+	w              *World
+	denseLabels    []int
+	denseExternal  []bool
+	sparseLabels   map[int]int
+	sparseExternal map[int]bool
+	nextID         int
+}
+
+func newWaterIndex(w *World) *WaterIndex {
+	if !w.IsSparse() {
+		labels, ext := WaterComponents(w)
+		return &WaterIndex{w: w, denseLabels: labels, denseExternal: ext}
+	}
+	return &WaterIndex{
+		w:              w,
+		sparseLabels:   map[int]int{},
+		sparseExternal: map[int]bool{0: true},
+		nextID:         1,
+	}
+}
+
+func (wi *WaterIndex) resolveSparse(start int) (int, bool) {
+	if wi.w.TileAt(start).Terrain != "water" {
+		return -1, false
+	}
+	if id, ok := wi.sparseLabels[start]; ok {
+		return id, wi.sparseExternal[id]
+	}
+	// If start is itself in an untouched chunk, it is part of the continuous default river (external).
+	if wi.w.TilePtr(start) == nil {
+		wi.sparseLabels[start] = 0
+		return 0, true
+	}
+	queue := []int{start}
+	visited := map[int]bool{start: true}
+	onBorder := false
+	mergedID := -1
+	for q := 0; q < len(queue); q++ {
+		cur := queue[q]
+		x, y := cur%wi.w.Size, cur/wi.w.Size
+		if x == 0 || x == wi.w.Size-1 || y == 0 || y == wi.w.Size-1 {
+			onBorder = true
+		}
+		for _, nb := range wi.w.Adjacent(cur) {
+			if visited[nb] {
+				continue
+			}
+			if wi.w.TileAt(nb).Terrain != "water" {
+				continue
+			}
+			if existing, ok := wi.sparseLabels[nb]; ok {
+				mergedID = existing
+				break
+			}
+			// Stepping onto an untouched default river tile means we connect to the open river.
+			if wi.w.TilePtr(nb) == nil {
+				mergedID = 0
+				break
+			}
+			visited[nb] = true
+			queue = append(queue, nb)
+		}
+		if mergedID >= 0 {
+			break
+		}
+	}
+	id := mergedID
+	if id < 0 {
+		id = wi.nextID
+		wi.nextID++
+		wi.sparseExternal[id] = onBorder
+	} else if onBorder {
+		wi.sparseExternal[id] = true
+	}
+	for _, v := range queue {
+		wi.sparseLabels[v] = id
+	}
+	return id, wi.sparseExternal[id]
+}
+
+func (wi *WaterIndex) adjacentComponent(anchor int) (int, bool) {
+	if wi == nil {
+		return -1, false
+	}
+	if !wi.w.IsSparse() {
+		return adjacentWaterComponent(wi.w, wi.denseLabels, wi.denseExternal, anchor)
+	}
+	for _, j := range BuildingAdjacent(wi.w, anchor) {
+		if wi.w.TileAt(j).Terrain == "water" {
+			return wi.resolveSparse(j)
+		}
+	}
+	return -1, false
+}
+
+func (wi *WaterIndex) hasExternalAccess(anchor int) bool {
+	if wi == nil {
+		return false
+	}
+	if !wi.w.IsSparse() {
+		return hasExternalWaterAccess(wi.w, wi.denseLabels, wi.denseExternal, anchor)
+	}
+	for _, j := range BuildingAdjacent(wi.w, anchor) {
+		if wi.w.TileAt(j).Terrain == "water" {
+			if id, ext := wi.resolveSparse(j); id >= 0 && ext {
+				return true
+			}
 		}
 	}
 	return false
@@ -99,24 +214,24 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 	// Passenger demand uses population per road component. Cargo uses located stock and actual road routes.
 	compPop := map[int]int{}
 	hasPortsOrAir := false
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b == "" {
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil {
-			continue
+			return
 		}
 		switch b {
 		case "home":
 			if st.Component >= 0 {
-				compPop[st.Component] += w.Tiles[i].Pop
+				compPop[st.Component] += t.Pop
 			}
 		case "marina", "passengerPort", "cargoPort", "airport", "cargoAirport", "privateJet":
 			hasPortsOrAir = true
 		}
-	}
+	})
 	if !hasPortsOrAir && mar.FerryLines == 0 {
 		return mar, avi, 0
 	}
@@ -126,14 +241,14 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 		staffShare = math.Min(1.0, math.Max(0.25, float64(transport.Served)/float64(maxInt(1, a.Jobs))*1.25))
 	}
 
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b == "" {
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil {
-			continue
+			return
 		}
 		switch b {
 		case "marina":
@@ -147,7 +262,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 		case "cargoPort":
 			if !st.Active {
 				mar.BottleneckedPort++
-				continue
+				return
 			}
 			mar.CargoPorts++
 			mar.CargoImported += goods.ImportsByGateway[i]
@@ -166,7 +281,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			}
 		case "airport":
 			if !st.Active {
-				continue
+				return
 			}
 			avi.PassengerAirports++
 			avi.RunwaySlots += 8
@@ -196,7 +311,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			totalRev += rev
 		case "cargoAirport":
 			if !st.Active {
-				continue
+				return
 			}
 			avi.CargoAirfields++
 			avi.RunwaySlots += 6
@@ -218,7 +333,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			}
 		case "privateJet":
 			if !st.Active {
-				continue
+				return
 			}
 			avi.PrivateJetPads++
 			avi.RunwaySlots += 3
@@ -239,7 +354,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 				totalRev += rev
 			}
 		}
-	}
+	})
 
 	mar.CargoExported = round1(mar.CargoExported)
 	mar.CargoRevenue = round1(mar.CargoRevenue)
@@ -374,14 +489,14 @@ func ensureSpace(w *World) *SpaceState {
 
 func AnalyzeSpace(w *World, a *Analysis) *SpaceAnalysis {
 	sa := &SpaceAnalysis{}
-	for i := range w.Tiles {
-		b := w.Tiles[i].Building
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		b := t.Building
 		if b != "spaceCampus" && b != "launchComplex" && b != "recoveryPad" {
-			continue
+			return
 		}
 		st := a.Status[i]
 		if st == nil || !st.Active {
-			continue
+			return
 		}
 		switch b {
 		case "spaceCampus":
@@ -391,7 +506,7 @@ func AnalyzeSpace(w *World, a *Analysis) *SpaceAnalysis {
 		case "recoveryPad":
 			sa.HasRecoveryPad = true
 		}
-	}
+	})
 	if w.Space == nil {
 		sa.StageName = spaceStages[0].Name
 		sa.NextStageName = spaceStages[1].Name
@@ -560,11 +675,11 @@ func SpaceCommand(w *World, a *Analysis, action string, value int) Result {
 		}
 		// Limit launch cadence per launch complex per month (2 launches per active complex per month).
 		activePads := 0
-		for i := range w.Tiles {
-			if w.Tiles[i].Building == "launchComplex" && a.Status[i] != nil && a.Status[i].Active {
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if t.Building == "launchComplex" && a.Status[i] != nil && a.Status[i].Active {
 				activePads++
 			}
-		}
+		})
 		if sp.LaunchesThisMonth >= activePads*2 {
 			return failure(fmt.Sprintf("Launch pad monthly cadence reached (%d/%d). Advance a month or build another Launch complex.", sp.LaunchesThisMonth, activePads*2))
 		}

@@ -22,25 +22,28 @@ func (w *World) boundaryTile(i int) bool {
 // distinct crossings; incompatible highway/local edges cannot merge them either.
 func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 	result := []PassengerGateway{}
-	seen := make([]bool, w.CellCount())
-	var waterLabels []int
-	var waterExternal []bool
-	for i, t := range w.Tiles {
+	seen := map[int]bool{}
+	var waterIdx *WaterIndex
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if w.boundaryTile(i) && IsRoad(t.Road) && !seen[i] {
 			cells := []int{i}
 			seen[i] = true
 			for q := 0; q < len(cells); q++ {
+				ct := w.TileAt(cells[q])
 				for _, n := range w.Adjacent(cells[q]) {
-					if !seen[n] && w.boundaryTile(n) && IsRoad(w.Tiles[n].Road) && RoadConnection(w.Tiles[cells[q]], w.Tiles[n]) {
-						seen[n] = true
-						cells = append(cells, n)
+					if !seen[n] && w.boundaryTile(n) {
+						nt := w.TileAt(n)
+						if IsRoad(nt.Road) && RoadConnection(ct, nt) {
+							seen[n] = true
+							cells = append(cells, n)
+						}
 					}
 				}
 			}
-			result = append(result, schedulePassengerGateway(w, PassengerGateway{Anchor: i, Kind: "roadCheckpoint", Cells: cells, Component: a.RoadLabels[i], Eligible: true}))
+			result = append(result, schedulePassengerGateway(w, PassengerGateway{Anchor: i, Kind: "roadCheckpoint", Cells: cells, Component: a.RoadLabel(i), Eligible: true}))
 		}
 		if t.Building != "airport" && t.Building != "privateJet" && t.Building != "ferryTerminal" && t.Building != "passengerPort" {
-			continue
+			return
 		}
 		g := PassengerGateway{Anchor: i, Kind: string(t.Building), Cells: FootprintCells(w, i), Component: -1, Reason: "Facility unavailable"}
 		if st := a.Status[i]; st != nil {
@@ -58,17 +61,17 @@ func DiscoverPassengerGateways(w *World, a *Analysis) []PassengerGateway {
 					g.Reason = ""
 				}
 			}
-			if waterLabels == nil {
-				waterLabels, waterExternal = WaterComponents(w)
+			if waterIdx == nil {
+				waterIdx = newWaterIndex(w)
 			}
-			external := hasExternalWaterAccess(w, waterLabels, waterExternal, i)
+			external := waterIdx.hasExternalAccess(i)
 			if !external {
 				g.Eligible = false
 				g.Reason = "International arrivals need navigable water connected to the map edge"
 			}
 		}
 		result = append(result, schedulePassengerGateway(w, g))
-	}
+	})
 	annotateGatewayHomes(w, a, result)
 	return result
 }
@@ -89,16 +92,16 @@ func schedulePassengerGateway(w *World, g PassengerGateway) PassengerGateway {
 // each home once; a physically present border can therefore report zero homes.
 func annotateGatewayHomes(w *World, a *Analysis, gateways []PassengerGateway) {
 	homes := map[int][]int{}
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building != "home" {
-			continue
+			return
 		}
 		seen := []int{}
 		for _, n := range BuildingAdjacent(w, i) {
-			if !Front(w.Tiles[n].Road) {
+			if !Front(w.TileAt(n).Road) {
 				continue
 			}
-			component := a.RoadLabels[n]
+			component := a.RoadLabel(n)
 			duplicate := false
 			for _, old := range seen {
 				if old == component {
@@ -111,14 +114,14 @@ func annotateGatewayHomes(w *World, a *Analysis, gateways []PassengerGateway) {
 				seen = append(seen, component)
 			}
 		}
-	}
+	})
 	for k, g := range gateways {
 		components := map[int]bool{}
 		if g.Kind == "roadCheckpoint" {
 			components[g.Component] = true
 		} else {
 			for _, n := range goodsEntrances(w, g.Anchor) {
-				components[a.RoadLabels[n]] = true
+				components[a.RoadLabel(n)] = true
 			}
 		}
 		if len(components) == 1 {

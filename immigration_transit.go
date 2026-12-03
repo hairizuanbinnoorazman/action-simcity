@@ -14,28 +14,50 @@ type immigrationTransitRoute struct {
 	minutes          float64
 }
 type immigrationTransit struct {
-	w                *World
-	network          *routeNetwork
-	trees            map[int]routeTree
-	order            []int
-	a                *Analysis
-	diagnostic       *immigrationTransit
-	checkedSuspended bool
-	entryLabels      []int
-	entryComponents  map[int]bool
-	frontages        map[int][]int
-	seats            map[string]int
-	fares            map[string]int
+	w                 *World
+	network           *routeNetwork
+	trees             map[int]routeTree
+	order             []int
+	a                 *Analysis
+	diagnostic        *immigrationTransit
+	checkedSuspended  bool
+	entryLabels       []int
+	sparseEntryLabels map[int]int
+	entryComponents   map[int]bool
+	frontages         map[int][]int
+	seats             map[string]int
+	fares             map[string]int
+}
+
+func (t *immigrationTransit) entryLabel(i int) int {
+	if t.entryLabels != nil {
+		return t.entryLabels[i]
+	}
+	if t.sparseEntryLabels != nil {
+		if c, ok := t.sparseEntryLabels[i]; ok {
+			return c
+		}
+	}
+	return -1
 }
 
 func newImmigrationTransit(w *World, a *Analysis, demand []*TransportReport) *immigrationTransit {
 	t := &immigrationTransit{w: w, a: a, trees: map[int]routeTree{}, entryComponents: map[int]bool{}, frontages: map[int][]int{}, seats: map[string]int{}, fares: map[string]int{}}
 	// Paths may connect walking catchments without connecting vehicle districts.
 	t.entryLabels = a.RoadLabels
-	for _, tile := range w.Tiles {
+	t.sparseEntryLabels = a.SparseRoadLabels
+	hasShared := false
+	w.ForEachActiveTile(func(_ int, tile *Tile) {
 		if tile.Road == "sharedPath" {
+			hasShared = true
+		}
+	})
+	if hasShared {
+		if w.IsSparse() {
+			t.entryLabels = nil
+			t.sparseEntryLabels, _ = sparseComponentsWithEdges(w, func(tile *Tile) bool { return ActiveSurface(tile.Road) }, nil)
+		} else {
 			t.entryLabels, _ = Components(w, func(tile *Tile) bool { return ActiveSurface(tile.Road) })
-			break
 		}
 	}
 	active := false
@@ -46,8 +68,8 @@ func newImmigrationTransit(w *World, a *Analysis, demand []*TransportReport) *im
 			active = true
 			for _, station := range l.Stations {
 				for _, front := range BuildingAdjacent(w, station) {
-					if ActiveSurface(w.Tiles[front].Road) {
-						t.entryComponents[t.entryLabels[front]] = true
+					if ActiveSurface(w.TileAt(front).Road) {
+						t.entryComponents[t.entryLabel(front)] = true
 					}
 				}
 			}
@@ -93,14 +115,14 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 	}
 	canBoard := false
 	for _, front := range fronts {
-		if Front(t.w.Tiles[front].Road) && t.entryComponents[t.entryLabels[front]] {
+		if Front(t.w.TileAt(front).Road) && t.entryComponents[t.entryLabel(front)] {
 			canBoard = true
 			break
 		}
 	}
 	canAlight := false
 	for _, front := range t.frontage(home) {
-		if t.entryComponents[t.entryLabels[front]] {
+		if t.entryComponents[t.entryLabel(front)] {
 			canAlight = true
 			break
 		}
@@ -113,8 +135,10 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 		network := *t.network
 		network.employers = []employerEntrance{}
 		for _, front := range fronts {
-			if Front(t.w.Tiles[front].Road) {
-				network.employers = append(network.employers, employerEntrance{front, 0})
+			if Front(t.w.TileAt(front).Road) {
+				if fn := network.nodeOf(front); fn >= 0 {
+					network.employers = append(network.employers, employerEntrance{fn, 0})
+				}
 			}
 		}
 		if len(network.employers) == 0 {
@@ -131,8 +155,9 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 	}
 	best := -1
 	for _, front := range t.frontage(home) {
-		if finite(tree.distance[front]) && (best < 0 || tree.distance[front] < tree.distance[best]) {
-			best = front
+		fn := tree.nodeOf(front)
+		if fn >= 0 && finite(tree.distance[fn]) && (best < 0 || tree.distance[fn] < tree.distance[best]) {
+			best = fn
 		}
 	}
 	if best < 0 {
@@ -145,8 +170,8 @@ func (t *immigrationTransit) route(g PassengerGateway, home int) (immigrationTra
 	boardings := []string{}
 	for cursor, limit := best, len(tree.parent); cursor >= 0 && limit > 0; limit-- {
 		physical := cursor % tree.nodeStride
-		if physical < t.w.CellCount() {
-			segments = append(segments, []int{physical})
+		if physical < tree.tileCount {
+			segments = append(segments, []int{tree.physicalTile(physical)})
 		}
 		if id := tree.boarding[cursor]; id != "" {
 			boardings = append(boardings, id)
@@ -205,7 +230,7 @@ func immigrationRoadAllowance(w *World, path []int, used map[int]float64, n int)
 	}
 	available := math.Inf(1)
 	for _, cell := range path {
-		capacity, reserved := roadTrafficCapacity(w.Tiles[cell])
+		capacity, reserved := roadTrafficCapacity(w.TileAt(cell))
 		backlog := 0.0
 		if w.Traffic != nil {
 			load := w.Traffic.Queues[cell].Load

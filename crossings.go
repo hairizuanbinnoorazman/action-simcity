@@ -34,7 +34,7 @@ func railLegMinutes(w *World, path []int, mode string) float64 {
 		if mode == "tram" {
 			result += trafficDelay(w, i, "public")
 		}
-		if LevelCrossing(w.Tiles[i]) {
+		if LevelCrossing(w.TileAt(i)) {
 			result += .75
 		}
 	}
@@ -43,14 +43,14 @@ func railLegMinutes(w *World, path []int, mode string) float64 {
 func busLegMinutes(w *World, path []int) float64 {
 	result := .8
 	for _, i := range path[1:] {
-		if w.Tiles[i].Road == "busLane" {
+		if w.TileAt(i).Road == "busLane" {
 			result += modes["brt"].minutes
 		} else {
 			result += modes["bus"].minutes
 		}
 	}
 	for _, i := range path {
-		result += roadCrossingWait(w.Tiles[i]) + trafficDelay(w, i, "public")
+		result += roadCrossingWait(w.TileAt(i)) + trafficDelay(w, i, "public")
 	}
 	return result
 }
@@ -60,7 +60,7 @@ func freightRouteOpen(w *World, a *Analysis, o FreightOrder) bool {
 		return false
 	}
 	for _, i := range o.Path {
-		if w.Tiles[i].Track != "rail" {
+		if w.TileAt(i).Track != "rail" {
 			return false
 		}
 	}
@@ -73,7 +73,7 @@ func freightNextPosition(w *World, o FreightOrder) int {
 	budget := freightSpeed
 	for position < len(o.Path)-1 {
 		cost := 1
-		if LevelCrossing(w.Tiles[o.Path[position+1]]) {
+		if LevelCrossing(w.TileAt(o.Path[position+1])) {
 			cost += 4
 		}
 		if budget < cost {

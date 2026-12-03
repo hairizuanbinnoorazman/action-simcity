@@ -17,10 +17,11 @@ func importSpec(w *World, at int) (string, float64, int, float64) {
 	if !w.validTile(at) {
 		return "", 0, 0, 0
 	}
-	if (at%w.Size == 0 || at%w.Size == w.Size-1 || at/w.Size == 0 || at/w.Size == w.Size-1) && IsRoad(w.Tiles[at].Road) {
+	t := w.TileAt(at)
+	if (at%w.Size == 0 || at%w.Size == w.Size-1 || at/w.Size == 0 || at/w.Size == w.Size-1) && IsRoad(t.Road) {
 		return "border", 6, 2, 48
 	}
-	switch w.Tiles[at].Building {
+	switch t.Building {
 	case "cargoPort":
 		return "cargoPort", 5, 3, 24
 	case "cargoAirport":

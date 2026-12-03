@@ -103,10 +103,10 @@ func goodsSourceOpen(w *World, a *Analysis, lot GoodsStock) bool {
 	}
 	if lot.Kind == "border" {
 		i := lot.Origin
-		return (i%w.Size == 0 || i%w.Size == w.Size-1 || i/w.Size == 0 || i/w.Size == w.Size-1) && IsRoad(w.Tiles[i].Road)
+		return (i%w.Size == 0 || i%w.Size == w.Size-1 || i/w.Size == 0 || i/w.Size == w.Size-1) && IsRoad(w.TileAt(i).Road)
 	}
 	st := a.Status[lot.Origin]
-	return w.Tiles[lot.Origin].Building == Key(lot.Kind) && st != nil && st.Active
+	return w.TileAt(lot.Origin).Building == Key(lot.Kind) && st != nil && st.Active
 }
 
 // Legacy local purchases remain usable, but are explicitly unlocated. Gateways
@@ -176,16 +176,23 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // Reuse Dijkstra scratch across deliveries. Every building frontage is seeded,
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
+	sparse                            bool
 	touched, targetCells, originCells []int
 	car                               bool
 	costs                             []float64
+	sparseCosts                       map[int]float64
 	costsCar                          bool
 	w                                 *World
 	dist                              []float64
 	prev                              []int
 	targets                           []bool
 	labels                            []int
+	sparseLabels                      map[int]int
 	originsOnRoad                     []int
+	sparseDist                        map[int]float64
+	sparsePrev                        map[int]int
+	sparseTargets                     map[int]bool
+	sparseOrigins                     map[int]int
 	originsValid                      bool
 	originsFactoryOnly                bool
 	originsOnly                       int
@@ -195,6 +202,7 @@ type goodsRouter struct {
 	compHasOrigin                     []bool
 	frontages                         map[int][]int
 	heap                              routeHeap
+	compact                           *compactRoadGraph
 }
 
 func (r *goodsRouter) invalidateOrigins() {
@@ -202,6 +210,18 @@ func (r *goodsRouter) invalidateOrigins() {
 }
 
 func newGoodsRouter(w *World) *goodsRouter {
+	if w.IsSparse() {
+		return &goodsRouter{
+			sparse:        true,
+			w:             w,
+			sparseDist:    map[int]float64{},
+			sparsePrev:    map[int]int{},
+			sparseTargets: map[int]bool{},
+			sparseOrigins: map[int]int{},
+			sparseCosts:   map[int]float64{},
+			frontages:     map[int][]int{},
+		}
+	}
 	r := &goodsRouter{w: w, dist: make([]float64, w.CellCount()), prev: make([]int, w.CellCount()), targets: make([]bool, w.CellCount()), originsOnRoad: make([]int, w.CellCount()), frontages: map[int][]int{}}
 	for i := range r.dist {
 		r.dist[i] = math.Inf(1)
@@ -211,9 +231,46 @@ func newGoodsRouter(w *World) *goodsRouter {
 	return r
 }
 
+func (r *goodsRouter) ensureLabels(a *Analysis) {
+	if r.sparse {
+		if r.sparseLabels == nil {
+			if a != nil && a.SparseRoadLabels != nil {
+				r.sparseLabels = a.SparseRoadLabels
+			} else {
+				r.sparseLabels, _ = RoadComponentsSparse(r.w)
+			}
+		}
+		return
+	}
+	if r.labels == nil {
+		if a != nil && len(a.RoadLabels) == r.w.CellCount() {
+			r.labels = a.RoadLabels
+		} else {
+			r.labels, _ = RoadComponents(r.w)
+		}
+	}
+}
+
+func (r *goodsRouter) labelOf(i int) int {
+	if r.sparse {
+		if c, ok := r.sparseLabels[i]; ok {
+			return c
+		}
+		return -1
+	}
+	return r.labels[i]
+}
+
 // Only cells touched by the prior search need their scratch cleared. Targets
 // and stock-origin indices have separate lifetimes; neither survives a query.
 func (r *goodsRouter) resetSearch() {
+	if r.sparse {
+		clear(r.sparseDist)
+		clear(r.sparsePrev)
+		clear(r.sparseTargets)
+		r.heap = r.heap[:0]
+		return
+	}
 	for _, i := range r.touched {
 		r.dist[i] = math.Inf(1)
 		r.prev[i] = -1
@@ -226,6 +283,11 @@ func (r *goodsRouter) resetSearch() {
 	r.heap = r.heap[:0]
 }
 func (r *goodsRouter) visit(i int, cost float64, previous int) {
+	if r.sparse {
+		r.sparseDist[i] = cost
+		r.sparsePrev[i] = previous
+		return
+	}
 	if math.IsInf(r.dist[i], 1) {
 		r.touched = append(r.touched, i)
 	}
@@ -233,13 +295,31 @@ func (r *goodsRouter) visit(i int, cost float64, previous int) {
 	r.prev[i] = previous
 }
 
+func (r *goodsRouter) distOf(i int) float64 {
+	if r.sparse {
+		if d, ok := r.sparseDist[i]; ok {
+			return d
+		}
+		return math.Inf(1)
+	}
+	return r.dist[i]
+}
+
+func (r *goodsRouter) prevOf(i int) int {
+	if r.sparse {
+		return r.sparsePrev[i]
+	}
+	return r.prev[i]
+}
+
 func goodsEntrances(w *World, at int) []int {
-	if IsRoad(w.Tiles[at].Road) && w.Tiles[at].Building == "" {
+	t := w.TileAt(at)
+	if IsRoad(t.Road) && t.Building == "" {
 		return []int{at}
 	}
 	out := []int{}
 	for _, i := range BuildingAdjacent(w, at) {
-		if Front(w.Tiles[i].Road) {
+		if nt := w.TilePtr(i); nt != nil && Front(nt.Road) {
 			out = append(out, i)
 		}
 	}
@@ -264,6 +344,33 @@ func lorryStep(t Tile) float64 {
 // Keep this cache private to the pass; commands and future months get a fresh
 // router so road upgrades, crossings and queue changes are always re-read.
 func (r *goodsRouter) stepCost(i int) float64 {
+	if r.sparse {
+		if r.costsCar != r.car {
+			clear(r.sparseCosts)
+			r.costsCar = r.car
+		}
+		if cost, ok := r.sparseCosts[i]; ok {
+			return cost
+		}
+		t := r.w.TileAt(i)
+		cost := 0.0
+		if !r.car {
+			cost = lorryStep(t) + trafficDelay(r.w, i, "freight")
+		} else {
+			cost = .8
+			switch t.Road {
+			case "highway":
+				cost = .3
+			case "ramp":
+				cost = .65
+			case "busLane":
+				cost = 1.2
+			}
+			cost = cost + roadCrossingWait(t) + trafficDelay(r.w, i, "car")
+		}
+		r.sparseCosts[i] = cost
+		return cost
+	}
 	if r.costs == nil {
 		r.costs = make([]float64, r.w.CellCount())
 		r.costsCar = r.car
@@ -274,12 +381,13 @@ func (r *goodsRouter) stepCost(i int) float64 {
 	if cost := r.costs[i]; cost > 0 {
 		return cost
 	}
+	t := r.w.Tiles[i]
 	cost := 0.0
 	if !r.car {
-		cost = lorryStep(r.w.Tiles[i]) + trafficDelay(r.w, i, "freight")
+		cost = lorryStep(t) + trafficDelay(r.w, i, "freight")
 	} else {
 		cost = .8
-		switch r.w.Tiles[i].Road {
+		switch t.Road {
 		case "highway":
 			cost = .3
 		case "ramp":
@@ -287,7 +395,7 @@ func (r *goodsRouter) stepCost(i int) float64 {
 		case "busLane":
 			cost = 1.2
 		}
-		cost = cost + roadCrossingWait(r.w.Tiles[i]) + trafficDelay(r.w, i, "car")
+		cost = cost + roadCrossingWait(t) + trafficDelay(r.w, i, "car")
 	}
 	r.costs[i] = cost
 	return cost
@@ -301,13 +409,15 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 
 	// Roads are immutable within one monthly delivery pass. Reject disconnected
 	// source candidates before resetting/searching the whole map.
-	if r.labels == nil {
-		r.labels, _ = RoadComponents(r.w)
-	}
+	r.ensureLabels(nil)
 	connected := false
 	for _, s := range starts {
+		ls := r.labelOf(s)
+		if ls < 0 {
+			continue
+		}
 		for _, e := range ends {
-			if r.labels[s] == r.labels[e] {
+			if ls == r.labelOf(e) {
 				connected = true
 				break
 			}
@@ -318,32 +428,45 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	}
 	r.resetSearch()
 	for _, i := range ends {
-		r.targets[i] = true
-		r.targetCells = append(r.targetCells, i)
+		if r.sparse {
+			r.sparseTargets[i] = true
+		} else {
+			r.targets[i] = true
+			r.targetCells = append(r.targetCells, i)
+		}
 	}
 	for _, i := range starts {
-		r.visit(i, r.stepCost(i), i)
-		r.heap.push(heapEntry{r.dist[i], i})
+		c := r.stepCost(i)
+		r.visit(i, c, i)
+		r.heap.push(heapEntry{c, i})
 	}
 	for r.heap.Len() > 0 {
 		cur := r.heap.pop()
-		if cur.cost > r.dist[cur.node] {
+		if cur.cost > r.distOf(cur.node) {
 			continue
 		}
-		if r.targets[cur.node] {
+		hit := false
+		if r.sparse {
+			hit = r.sparseTargets[cur.node]
+		} else {
+			hit = r.targets[cur.node]
+		}
+		if hit {
 			path := []int{cur.node}
-			for r.prev[path[len(path)-1]] != path[len(path)-1] {
-				path = append(path, r.prev[path[len(path)-1]])
+			for r.prevOf(path[len(path)-1]) != path[len(path)-1] {
+				path = append(path, r.prevOf(path[len(path)-1]))
 			}
 			reverseInts(path)
 			return path, cur.cost
 		}
+		ct := r.w.TileAt(cur.node)
 		for _, nb := range r.w.Adjacent(cur.node) {
-			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
+			nt := r.w.TilePtr(nb)
+			if nt == nil || !RoadConnection(ct, *nt) {
 				continue
 			}
 			next := cur.cost + r.stepCost(nb)
-			if next < r.dist[nb] {
+			if next < r.distOf(nb) {
 				r.visit(nb, next, cur.node)
 				r.heap.push(heapEntry{next, nb})
 			}
@@ -352,12 +475,170 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	return nil, 0
 }
 
+// compactRoadGraph indexes only active road tiles (0..R-1) with flat CSR adjacency
+// and precomputed per-node traversal costs. All Dijkstras run on L2-friendly flat slices
+// with zero map lookups and exact physical-tile tie-breaking order.
+type compactRoadGraph struct {
+	car        bool
+	sparse     bool
+	nodeCount  int
+	nodeToTile []int
+	tileToNode map[int]int
+	denseMap   []int32
+	adjOffset  []int32
+	adj        []int32
+	cost       []float64
+}
+
+func (g *compactRoadGraph) nodeOf(tile int) int {
+	if g == nil {
+		return -1
+	}
+	if g.sparse {
+		if u, ok := g.tileToNode[tile]; ok {
+			return u
+		}
+		return -1
+	}
+	if tile < 0 || tile >= len(g.denseMap) {
+		return -1
+	}
+	return int(g.denseMap[tile])
+}
+
+func (r *goodsRouter) compactGraph() *compactRoadGraph {
+	if r.compact != nil && r.compact.car == r.car {
+		return r.compact
+	}
+	w := r.w
+	g := &compactRoadGraph{car: r.car, sparse: r.sparse}
+	if r.sparse {
+		g.tileToNode = map[int]int{}
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if IsRoad(t.Road) {
+				u := len(g.nodeToTile)
+				g.tileToNode[i] = u
+				g.nodeToTile = append(g.nodeToTile, i)
+			}
+		})
+	} else {
+		g.denseMap = make([]int32, w.CellCount())
+		for i := range g.denseMap {
+			g.denseMap[i] = -1
+		}
+		for i := range w.Tiles {
+			if IsRoad(w.Tiles[i].Road) {
+				u := len(g.nodeToTile)
+				g.denseMap[i] = int32(u)
+				g.nodeToTile = append(g.nodeToTile, i)
+			}
+		}
+	}
+	n := len(g.nodeToTile)
+	g.nodeCount = n
+	g.adjOffset = make([]int32, n+1)
+	g.adj = make([]int32, 0, n*4)
+	g.cost = make([]float64, n)
+	for u, tile := range g.nodeToTile {
+		t := w.TileAt(tile)
+		if !r.car {
+			g.cost[u] = lorryStep(t) + trafficDelay(w, tile, "freight")
+		} else {
+			c := .8
+			switch t.Road {
+			case "highway":
+				c = .3
+			case "ramp":
+				c = .65
+			case "busLane":
+				c = 1.2
+			}
+			g.cost[u] = c + roadCrossingWait(t) + trafficDelay(w, tile, "car")
+		}
+		g.adjOffset[u] = int32(len(g.adj))
+		for _, nb := range w.Adjacent(tile) {
+			v := g.nodeOf(nb)
+			if v < 0 {
+				continue
+			}
+			if RoadConnection(t, w.TileAt(nb)) {
+				g.adj = append(g.adj, int32(v))
+			}
+		}
+	}
+	g.adjOffset[n] = int32(len(g.adj))
+	r.compact = g
+	return g
+}
+
 // gatewayTree stores a single-source road Dijkstra tree from one origin (e.g. a
 // passenger gateway), preserving exact tie-breaking via heap pop order.
 type gatewayTree struct {
+	graph *compactRoadGraph
 	dist  []float64
-	prev  []int
-	order []int
+	prev  []int32
+	order []int32
+}
+
+func (g *compactRoadGraph) treeFrom(starts []int) *gatewayTree {
+	var h routeHeap
+	return g.treeFromWithHeap(starts, &h)
+}
+
+func (g *compactRoadGraph) treeFromWithHeap(starts []int, hp *routeHeap) *gatewayTree {
+	if g == nil || g.nodeCount == 0 || len(starts) == 0 {
+		return nil
+	}
+	n := g.nodeCount
+	dist := make([]float64, n)
+	slab := make([]int32, n*2)
+	prev := slab[:n]
+	order := slab[n:]
+	inf := math.Inf(1)
+	for i := 0; i < n; i++ {
+		dist[i] = inf
+		prev[i] = -1
+		order[i] = -1
+	}
+	h := (*hp)[:0]
+	for _, s := range starts {
+		u := g.nodeOf(s)
+		if u < 0 {
+			continue
+		}
+		c := g.cost[u]
+		if c < dist[u] {
+			dist[u] = c
+			prev[u] = int32(u)
+			h.push(heapEntry{c, u})
+		}
+	}
+	var popRank int32
+	adjOffset := g.adjOffset
+	adj := g.adj
+	cost := g.cost
+	for h.Len() > 0 {
+		cur := h.pop()
+		u := cur.node
+		if cur.cost > dist[u] {
+			continue
+		}
+		if order[u] < 0 {
+			order[u] = popRank
+			popRank++
+		}
+		for e := adjOffset[u]; e < adjOffset[u+1]; e++ {
+			v := int(adj[e])
+			next := cur.cost + cost[v]
+			if next < dist[v] {
+				dist[v] = next
+				prev[v] = int32(u)
+				h.push(heapEntry{next, v})
+			}
+		}
+	}
+	*hp = h
+	return &gatewayTree{graph: g, dist: dist, prev: prev, order: order}
 }
 
 func (r *goodsRouter) treeFrom(from int) *gatewayTree {
@@ -365,79 +646,59 @@ func (r *goodsRouter) treeFrom(from int) *gatewayTree {
 	if len(starts) == 0 {
 		return nil
 	}
-	n := r.w.CellCount()
-	dist := make([]float64, n)
-	prev := make([]int, n)
-	order := make([]int, n)
-	inf := math.Inf(1)
-	for i := range dist {
-		dist[i] = inf
-		prev[i] = -1
-		order[i] = -1
-	}
-	var h routeHeap
-	for _, s := range starts {
-		c := r.stepCost(s)
-		if c < dist[s] {
-			dist[s] = c
-			prev[s] = s
-			h.push(heapEntry{c, s})
-		}
-	}
-	popRank := 0
-	for h.Len() > 0 {
-		cur := h.pop()
-		if cur.cost > dist[cur.node] {
-			continue
-		}
-		if order[cur.node] < 0 {
-			order[cur.node] = popRank
-			popRank++
-		}
-		for _, nb := range r.w.Adjacent(cur.node) {
-			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
-				continue
-			}
-			next := cur.cost + r.stepCost(nb)
-			if next < dist[nb] {
-				dist[nb] = next
-				prev[nb] = cur.node
-				h.push(heapEntry{next, nb})
-			}
-		}
-	}
-	return &gatewayTree{dist: dist, prev: prev, order: order}
+	return r.compactGraph().treeFrom(starts)
 }
 
 func (t *gatewayTree) bestEnd(ends []int) (int, float64) {
-	if t == nil {
+	if t == nil || t.graph == nil {
 		return -1, 0
 	}
-	bestEnd, bestOrd := -1, -1
+	bestU, bestOrd := -1, int32(-1)
 	for _, e := range ends {
-		ord := t.order[e]
+		u := t.graph.nodeOf(e)
+		if u < 0 {
+			continue
+		}
+		ord := t.order[u]
 		if ord >= 0 && (bestOrd < 0 || ord < bestOrd) {
 			bestOrd = ord
-			bestEnd = e
+			bestU = u
 		}
 	}
-	if bestEnd < 0 {
+	if bestU < 0 {
 		return -1, 0
 	}
-	return bestEnd, t.dist[bestEnd]
+	return t.graph.nodeToTile[bestU], t.dist[bestU]
 }
 
 func (t *gatewayTree) pathTo(ends []int) ([]int, float64) {
-	end, cost := t.bestEnd(ends)
-	if end < 0 {
+	if t == nil || t.graph == nil {
 		return nil, 0
 	}
-	path := []int{end}
-	for t.prev[path[len(path)-1]] != path[len(path)-1] {
-		path = append(path, t.prev[path[len(path)-1]])
+	bestU, bestOrd := -1, int32(-1)
+	for _, e := range ends {
+		u := t.graph.nodeOf(e)
+		if u < 0 {
+			continue
+		}
+		ord := t.order[u]
+		if ord >= 0 && (bestOrd < 0 || ord < bestOrd) {
+			bestOrd = ord
+			bestU = u
+		}
+	}
+	if bestU < 0 {
+		return nil, 0
+	}
+	nodeToTile := t.graph.nodeToTile
+	path := []int{nodeToTile[bestU]}
+	cur := int32(bestU)
+	for t.prev[cur] != cur {
+		cur = t.prev[cur]
+		path = append(path, nodeToTile[cur])
 	}
 	reverseInts(path)
-	return path, cost
+	return path, t.dist[bestU]
 }
 
 func validateGoodsStocks(w *World) error {
@@ -452,7 +713,7 @@ func validateGoodsStocks(w *World) error {
 		seen[s.Origin] = true
 		switch s.Kind {
 		case "factory", "cargoPort", "cargoAirport", "freightTerminal":
-			if w.Tiles[s.Origin].Building != Key(s.Kind) {
+			if w.TileAt(s.Origin).Building != Key(s.Kind) {
 				return fmt.Errorf("goods origin no longer exists")
 			}
 		case "border":
@@ -544,23 +805,21 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	if len(ends) == 0 {
 		return -1, nil, 0
 	}
-	if r.labels == nil {
-		if a != nil && len(a.RoadLabels) == r.w.CellCount() {
-			r.labels = a.RoadLabels
-		} else {
-			r.labels, _ = RoadComponents(r.w)
-		}
-	}
+	r.ensureLabels(a)
 	factoryOnly := purpose == "port export" || purpose == "air export"
 	var stockPtr *GoodsStock
 	if len(r.w.GoodsStocks) > 0 {
 		stockPtr = &r.w.GoodsStocks[0]
 	}
 	if !r.originsValid || r.originsFactoryOnly != factoryOnly || r.originsOnly != onlyOrigin || r.originsStockLen != len(r.w.GoodsStocks) || r.originsStockPtr != stockPtr || r.originsAnalysis != a {
-		for _, i := range r.originCells {
-			r.originsOnRoad[i] = -1
+		if r.sparse {
+			clear(r.sparseOrigins)
+		} else {
+			for _, i := range r.originCells {
+				r.originsOnRoad[i] = -1
+			}
+			r.originCells = r.originCells[:0]
 		}
-		r.originCells = r.originCells[:0]
 		clear(r.compHasOrigin)
 		for j, lot := range r.w.GoodsStocks {
 			if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
@@ -570,10 +829,21 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 				continue
 			}
 			for _, start := range r.frontage(lot.Origin) {
-				if r.originsOnRoad[start] < 0 {
-					r.originsOnRoad[start] = j
-					r.originCells = append(r.originCells, start)
-					c := r.labels[start]
+				already := false
+				if r.sparse {
+					_, already = r.sparseOrigins[start]
+					if !already {
+						r.sparseOrigins[start] = j
+					}
+				} else {
+					already = r.originsOnRoad[start] >= 0
+					if !already {
+						r.originsOnRoad[start] = j
+						r.originCells = append(r.originCells, start)
+					}
+				}
+				if !already {
+					c := r.labelOf(start)
 					if c >= 0 {
 						if c >= len(r.compHasOrigin) {
 							grown := make([]bool, c+1)
@@ -594,7 +864,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	}
 	candidates := false
 	for _, end := range ends {
-		if c := r.labels[end]; c >= 0 && c < len(r.compHasOrigin) && r.compHasOrigin[c] {
+		if c := r.labelOf(end); c >= 0 && c < len(r.compHasOrigin) && r.compHasOrigin[c] {
 			candidates = true
 			break
 		}
@@ -604,30 +874,41 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	}
 	r.resetSearch()
 	for _, end := range ends {
-		r.visit(end, r.stepCost(end), end)
-		r.heap.push(heapEntry{r.dist[end], end})
+		c := r.stepCost(end)
+		r.visit(end, c, end)
+		r.heap.push(heapEntry{c, end})
 	}
 	for r.heap.Len() > 0 {
 		cur := r.heap.pop()
-		if cur.cost > r.dist[cur.node] {
+		if cur.cost > r.distOf(cur.node) {
 			continue
 		}
-		if origin := r.originsOnRoad[cur.node]; origin >= 0 {
+		origin := -1
+		if r.sparse {
+			if o, ok := r.sparseOrigins[cur.node]; ok {
+				origin = o
+			}
+		} else {
+			origin = r.originsOnRoad[cur.node]
+		}
+		if origin >= 0 {
 			// Guard against any external stock mutation without invalidateOrigins.
 			if origin < len(r.w.GoodsStocks) && r.w.GoodsStocks[origin].Amount > 1e-7 {
 				path := []int{cur.node}
-				for r.prev[path[len(path)-1]] != path[len(path)-1] {
-					path = append(path, r.prev[path[len(path)-1]])
+				for r.prevOf(path[len(path)-1]) != path[len(path)-1] {
+					path = append(path, r.prevOf(path[len(path)-1]))
 				}
 				return origin, path, cur.cost
 			}
 		}
+		ct := r.w.TileAt(cur.node)
 		for _, nb := range r.w.Adjacent(cur.node) {
-			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
+			nt := r.w.TilePtr(nb)
+			if nt == nil || !RoadConnection(ct, *nt) {
 				continue
 			}
 			next := cur.cost + r.stepCost(nb)
-			if next < r.dist[nb] {
+			if next < r.distOf(nb) {
 				r.visit(nb, next, cur.node)
 				r.heap.push(heapEntry{next, nb})
 			}

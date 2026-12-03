@@ -240,6 +240,7 @@ func (e *Engine) writePrometheusMetrics(w io.Writer) {
 		}
 		fmt.Fprintf(w, "# HELP civic_world_map_size Current square-grid map dimension (cells per side).\n# TYPE civic_world_map_size gauge\ncivic_world_map_size %d\n", world.Size)
 		fmt.Fprintf(w, "# HELP civic_world_cells Current total map cells.\n# TYPE civic_world_cells gauge\ncivic_world_cells %d\n", world.CellCount())
+		fmt.Fprintf(w, "# HELP civic_world_active_chunks Current allocated 32x32 spatial chunks.\n# TYPE civic_world_active_chunks gauge\ncivic_world_active_chunks %d\n", world.ActiveChunkCount())
 		fmt.Fprintf(w, "# HELP civic_world_month Current simulated month.\n# TYPE civic_world_month gauge\ncivic_world_month %d\n", world.Month)
 		fmt.Fprintf(w, "# HELP civic_world_revision Current published state revision.\n# TYPE civic_world_revision gauge\ncivic_world_revision %d\n", pub.revision)
 		fmt.Fprintf(w, "# HELP civic_world_paused Whether simulation clock is paused (1=paused, 0=running).\n# TYPE civic_world_paused gauge\ncivic_world_paused %d\n", pausedVal)

@@ -100,7 +100,30 @@ type HomeCoverage struct {
 	Police   float64 `json:"police"`
 	Fire     float64 `json:"fire"`
 }
-type Reach struct{ distance, previous []int }
+type Reach struct {
+	sparse         bool
+	distance       []int
+	previous       []int
+	sparseDistance map[int]int
+	sparsePrevious map[int]int
+}
+
+func (r *Reach) dist(i int) int {
+	if r.sparse {
+		if d, ok := r.sparseDistance[i]; ok {
+			return d
+		}
+		return -1
+	}
+	return r.distance[i]
+}
+
+func (r *Reach) prev(i int) int {
+	if r.sparse {
+		return r.sparsePrevious[i]
+	}
+	return r.previous[i]
+}
 type CivicFacility struct {
 	I             int     `json:"i"`
 	Type          string  `json:"type"`
@@ -131,14 +154,41 @@ type CivicReport struct {
 func localFronts(w *World, i int) []int {
 	r := []int{}
 	for _, j := range w.Adjacent(i) {
-		if Front(w.Tiles[j].Road) {
+		if Front(w.TileAt(j).Road) {
 			r = append(r, j)
 		}
 	}
 	return r
 }
 func civicReach(w *World, i int) *Reach {
-	r := &Reach{make([]int, w.CellCount()), make([]int, w.CellCount())}
+	if w.IsSparse() {
+		r := &Reach{sparse: true, sparseDistance: map[int]int{}, sparsePrevious: map[int]int{}}
+		queue := localFronts(w, i)
+		for _, j := range queue {
+			r.sparseDistance[j] = 0
+			r.sparsePrevious[j] = j
+		}
+		for q := 0; q < len(queue); q++ {
+			at := queue[q]
+			d := r.sparseDistance[at]
+			if d >= 24 {
+				continue
+			}
+			ct := w.TileAt(at)
+			for _, j := range w.Adjacent(at) {
+				if _, seen := r.sparseDistance[j]; seen {
+					continue
+				}
+				if nt := w.TilePtr(j); nt != nil && RoadConnection(ct, *nt) {
+					r.sparseDistance[j] = d + 1
+					r.sparsePrevious[j] = at
+					queue = append(queue, j)
+				}
+			}
+		}
+		return r
+	}
+	r := &Reach{distance: make([]int, w.CellCount()), previous: make([]int, w.CellCount())}
 	for j := range r.distance {
 		r.distance[j] = -1
 		r.previous[j] = -1
@@ -165,27 +215,30 @@ func civicReach(w *World, i int) *Reach {
 }
 func civicRoute(w *World, f *CivicFacility, home int) (int, []int) {
 	target := -1
+	targetDist := -1
 	for _, j := range localFronts(w, home) {
-		if f.Reach.distance[j] >= 0 && (target < 0 || f.Reach.distance[j] < f.Reach.distance[target]) {
+		d := f.Reach.dist(j)
+		if d >= 0 && (target < 0 || d < targetDist) {
 			target = j
+			targetDist = d
 		}
 	}
 	if target < 0 {
 		return -1, nil
 	}
 	path := []int{target}
-	for f.Reach.previous[path[len(path)-1]] != path[len(path)-1] {
-		path = append(path, f.Reach.previous[path[len(path)-1]])
+	for f.Reach.prev(path[len(path)-1]) != path[len(path)-1] {
+		path = append(path, f.Reach.prev(path[len(path)-1]))
 	}
 	reverseInts(path)
-	return f.Reach.distance[target], path
+	return targetDist, path
 }
 func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *CivicReport {
 	facilities := []*CivicFacility{}
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		spec, ok := civicTypes[string(t.Building)]
 		if !ok {
-			continue
+			return
 		}
 		st := a.Status[i]
 		budget := float64(CivicFunding(w, string(t.Building))) / 100
@@ -213,7 +266,7 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 			}
 		}
 		facilities = append(facilities, f)
-	}
+	})
 	report := &CivicReport{Coverage: map[int]*HomeCoverage{}, Facilities: []CivicFacility{}, Dispatches: []Dispatch{}, Incidents: []Incident{}}
 	homes := []int{}
 	type candidate struct {
@@ -221,13 +274,13 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 		distance int
 		path     []int
 	}
-	for i, t := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building != "home" || t.Pop <= 0 {
-			continue
+			return
 		}
 		homes = append(homes, i)
 		report.Coverage[i] = &HomeCoverage{Children: int(math.Ceil(float64(t.Pop) * .2))}
-	}
+	})
 	// Allocate each civic service by shortest road distance from stations (instead of north-to-south tile order)
 	// so homes immediately next to a school/police/fire station are never starved by far-away northern homes.
 	type homeOrder struct {
@@ -268,7 +321,7 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 		})
 		for _, ho := range ordered {
 			i := ho.idx
-			t := w.Tiles[i]
+			t := w.TileAt(i)
 			c := report.Coverage[i]
 			needed := t.Pop
 			if kind == "school" {
@@ -300,7 +353,7 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 	occupied := 0
 	education := 0.0
 	for _, i := range homes {
-		t := &w.Tiles[i]
+		t := w.MutTile(i)
 		c := report.Coverage[i]
 		report.Children += c.Children
 		report.Enrolled += c.Students
@@ -337,14 +390,13 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 	}
 	if occupied >= 60 && month%9 == 0 {
 		i := homes[(month*11)%len(homes)]
-		if w.Tiles[i].Fire == 0 {
-			w.Tiles[i].Fire = 1
+		if ht := w.MutTile(i); ht.Fire == 0 {
+			ht.Fire = 1
 		}
 	}
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
+	w.ForEachActiveTile(func(i int, t *Tile) {
 		if t.Building != "home" || t.Fire == 0 {
-			continue
+			return
 		}
 		candidates := []candidate{}
 		for _, f := range facilities {
@@ -388,11 +440,12 @@ func StepCivics(w *World, a *Analysis, transport *TransportReport, month int) *C
 			t.Fire++
 		}
 		report.Incidents = append(report.Incidents, Incident{"fire", i, outcome, month, 0})
-	}
+	})
 	for _, i := range homes {
 		c := report.Coverage[i]
-		report.PoliceCovered += c.Police * float64(w.Tiles[i].Pop)
-		report.FireCovered += c.Fire * float64(w.Tiles[i].Pop)
+		pop := float64(w.TileAt(i).Pop)
+		report.PoliceCovered += c.Police * pop
+		report.FireCovered += c.Fire * pop
 	}
 	if occupied > 0 {
 		report.MeanEducation = education / float64(occupied)

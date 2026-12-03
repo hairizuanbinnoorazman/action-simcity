@@ -376,15 +376,31 @@ type edgeRef struct {
 	tile, edge int32
 }
 
+type conduitCell struct {
+	tile  int32
+	level uint8
+}
+
+type utilChunk struct {
+	inputs [ChunkCells]int32
+	gen    uint32
+}
+
 // One analysis solves multiple utility/storage flows sequentially. Reuse only
 // private scratch; returned maps copy values and never retain this graph.
 type utilityWorkspace struct {
-	graph                              flowGraph
-	inputs, outputs                    []int
-	conduits, sources, receivers       []edgeRef
-	storageSources                     []edgeRef
-	storageAmounts                     []float64
-	liveSourceEdges                    []int32
+	graph                        flowGraph
+	sparse                       bool
+	w                            *World
+	inputs                       []int
+	sparseChunks                 map[int]*utilChunk
+	sparseGen                    uint32
+	lastKey                      int
+	lastCh                       *utilChunk
+	conduits, sources, receivers []edgeRef
+	storageSources               []edgeRef
+	storageAmounts               []float64
+	liveSourceEdges              []int32
 }
 
 func utilityBuffer[T any](buffer []T, capacity int) []T {
@@ -393,16 +409,26 @@ func utilityBuffer[T any](buffer []T, capacity int) []T {
 	}
 	return buffer[:0]
 }
-func (s *utilityWorkspace) reset(nodes, edges, count int) *flowGraph {
+func (s *utilityWorkspace) reset(w *World, nodes, edges, count int, sparse bool) *flowGraph {
 	f := &s.graph
 	f.nodeCount = 0
 	f.offsets = utilityBuffer(f.offsets, nodes+1)
 	f.to = utilityBuffer(f.to, edges)
 	f.capacity = utilityBuffer(f.capacity, edges)
-	s.inputs = resizeBuffer(s.inputs, count)
-	s.outputs = resizeBuffer(s.outputs, count)
-	for i := range s.inputs {
-		s.inputs[i] = -1
+	s.sparse = sparse
+	s.w = w
+	if sparse {
+		if s.sparseChunks == nil {
+			s.sparseChunks = map[int]*utilChunk{}
+		}
+		s.sparseGen++
+		s.lastKey = -1
+		s.lastCh = nil
+	} else {
+		s.inputs = resizeBuffer(s.inputs, count)
+		for i := range s.inputs {
+			s.inputs[i] = -1
+		}
 	}
 	s.conduits = s.conduits[:0]
 	s.sources = s.sources[:0]
@@ -413,7 +439,60 @@ func (s *utilityWorkspace) reset(nodes, edges, count int) *flowGraph {
 	return f
 }
 
+func (s *utilityWorkspace) setNode(i, inNode int) {
+	if !s.sparse {
+		s.inputs[i] = inNode
+		return
+	}
+	key, local := s.w.chunkKeyAndLocal(i)
+	var ch *utilChunk
+	if key == s.lastKey {
+		ch = s.lastCh
+	} else {
+		ch = s.sparseChunks[key]
+		if ch == nil {
+			ch = &utilChunk{}
+			s.sparseChunks[key] = ch
+		}
+		s.lastKey = key
+		s.lastCh = ch
+	}
+	if ch.gen != s.sparseGen {
+		for k := range ch.inputs {
+			ch.inputs[k] = -1
+		}
+		ch.gen = s.sparseGen
+	}
+	ch.inputs[local] = int32(inNode)
+}
+
+func (s *utilityWorkspace) inputAt(i int) int {
+	if !s.sparse {
+		return s.inputs[i]
+	}
+	key, local := s.w.chunkKeyAndLocal(i)
+	var ch *utilChunk
+	if key == s.lastKey {
+		ch = s.lastCh
+	} else {
+		ch = s.sparseChunks[key]
+		if ch == nil {
+			return -1
+		}
+		s.lastKey = key
+		s.lastCh = ch
+	}
+	if ch.gen != s.sparseGen {
+		return -1
+	}
+	return int(ch.inputs[local])
+}
+
 func solveUtility(w *World, field string, producers []supply, consumers []demand, used map[int]float64, workspace *utilityWorkspace) flowResult {
+	return solveUtilityConduits(w, field, producers, consumers, used, workspace, nil)
+}
+
+func solveUtilityConduits(w *World, field string, producers []supply, consumers []demand, used map[int]float64, workspace *utilityWorkspace, preConduits []conduitCell) flowResult {
 	out := emptyFlow()
 	hasSource, hasDemand := false, false
 	for _, s := range producers {
@@ -426,85 +505,107 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		return out
 	}
 	// Reserve a bounded upper estimate once, keeping the graph's insertion order.
-	conduitsCount := 0
-	for _, t := range w.Tiles {
-		if UtilityLevel(t, field) > 0 {
-			conduitsCount++
-		}
+	conduitsCount := len(preConduits)
+	if preConduits == nil {
+		w.ForEachActiveTile(func(i int, t *Tile) {
+			if lvl := UtilityLevel(*t, field); lvl > 0 {
+				preConduits = append(preConduits, conduitCell{int32(i), uint8(lvl)})
+			}
+		})
+		conduitsCount = len(preConduits)
 	}
 	nodeCapacity := 2 + 2*conduitsCount
 	edgeCapacity := 5 * conduitsCount
-	reserveEndpoint := func(i int) {
-		fw, fh := ToolFootprint(string(w.Tiles[i].Building))
-		nodeCapacity++
-		edgeCapacity += 1 + fw*fh + 2*fw + 2*fh
-	}
 	for _, p := range producers {
 		if p.amount > 1e-8 {
-			reserveEndpoint(p.i)
+			nodeCapacity++
+			edgeCapacity += 6
 		}
 	}
 	for _, c := range consumers {
 		if c.amount > 1e-8 {
-			reserveEndpoint(c.i)
+			nodeCapacity++
+			edgeCapacity += 6
 		}
 	}
 	edgeCapacity *= 2 // Every forward edge has a residual reverse edge.
-	f := workspace.reset(nodeCapacity, edgeCapacity, w.CellCount())
+	sparse := w.IsSparse()
+	f := workspace.reset(w, nodeCapacity, edgeCapacity, w.CellCount(), sparse)
 	source, sink := f.node(), f.node()
-	inputs, outputs := workspace.inputs, workspace.outputs
-	for i := range w.Tiles {
-		t := &w.Tiles[i]
-		level := UtilityLevel(*t, field)
-		if level == 0 {
-			continue
-		}
-		inputs[i] = f.node()
-		outputs[i] = f.node()
+	for _, cc := range preConduits {
+		i := int(cc.tile)
+		inNode := f.node()
+		outNode := f.node() // outNode == inNode + 1
+		workspace.setNode(i, inNode)
 		usedAt := 0.0
 		if used != nil {
 			usedAt = used[i]
 		}
-		e := f.edge(inputs[i], outputs[i], math.Max(0, ConduitCapacity(field, level)-usedAt))
+		e := f.edge(inNode, outNode, math.Max(0, ConduitCapacity(field, int(cc.level))-usedAt))
 		workspace.conduits = append(workspace.conduits, edgeRef{int32(i), int32(e)})
 	}
-	for i := range w.Tiles {
-		if inputs[i] < 0 {
-			continue
+	size := w.Size
+	sizeMinus1 := size - 1
+	for idx, ref := range workspace.conduits {
+		i := int(ref.tile)
+		outNode := 2 + idx*2 + 1 // matches inNode+1 from sequential conduit creation
+		x, y := i%size, i/size
+		if x > 0 {
+			if inJ := workspace.inputAt(i - 1); inJ >= 0 {
+				f.edge(outNode, inJ, 1e9)
+			}
 		}
-		for _, j := range w.Adjacent(i) {
-			if inputs[j] >= 0 {
-				f.edge(outputs[i], inputs[j], 1e9)
+		if x < sizeMinus1 {
+			if inJ := workspace.inputAt(i + 1); inJ >= 0 {
+				f.edge(outNode, inJ, 1e9)
+			}
+		}
+		if y > 0 {
+			if inJ := workspace.inputAt(i - size); inJ >= 0 {
+				f.edge(outNode, inJ, 1e9)
+			}
+		}
+		if y < sizeMinus1 {
+			if inJ := workspace.inputAt(i + size); inJ >= 0 {
+				f.edge(outNode, inJ, 1e9)
 			}
 		}
 	}
-	connectNode := func(i int, addEdge func(j int)) {
-		b := w.Tiles[i].Building
+	connectNode := func(i int, addEdge func(inNode int)) {
+		b := w.TileAt(i).Building
 		fw, fh := ToolFootprint(string(b))
 		if fw == 1 && fh == 1 {
-			if inputs[i] >= 0 {
-				addEdge(i)
+			if inJ := workspace.inputAt(i); inJ >= 0 {
+				addEdge(inJ)
 			}
-			x, y := i%w.Size, i/w.Size
-			if x > 0 && inputs[i-1] >= 0 {
-				addEdge(i - 1)
+			x, y := i%size, i/size
+			if x > 0 {
+				if inJ := workspace.inputAt(i - 1); inJ >= 0 {
+					addEdge(inJ)
+				}
 			}
-			if x < w.Size-1 && inputs[i+1] >= 0 {
-				addEdge(i + 1)
+			if x < sizeMinus1 {
+				if inJ := workspace.inputAt(i + 1); inJ >= 0 {
+					addEdge(inJ)
+				}
 			}
-			if y > 0 && inputs[i-w.Size] >= 0 {
-				addEdge(i - w.Size)
+			if y > 0 {
+				if inJ := workspace.inputAt(i - size); inJ >= 0 {
+					addEdge(inJ)
+				}
 			}
-			if y < w.Size-1 && inputs[i+w.Size] >= 0 {
-				addEdge(i + w.Size)
+			if y < sizeMinus1 {
+				if inJ := workspace.inputAt(i + size); inJ >= 0 {
+					addEdge(inJ)
+				}
 			}
 			return
 		}
 		seen := map[int]bool{}
 		for _, j := range append(FootprintCells(w, i), BuildingAdjacent(w, i)...) {
-			if inputs[j] >= 0 && !seen[j] {
+			if inJ := workspace.inputAt(j); inJ >= 0 && !seen[j] {
 				seen[j] = true
-				addEdge(j)
+				addEdge(inJ)
 			}
 		}
 	}
@@ -526,7 +627,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		} else {
 			workspace.liveSourceEdges = append(workspace.liveSourceEdges, int32(e))
 		}
-		connectNode(p.i, func(j int) { f.edge(node, inputs[j], 1e9) })
+		connectNode(p.i, func(inJ int) { f.edge(node, inJ, 1e9) })
 	}
 	sorted := make([]demand, 0, len(consumers))
 	for _, c := range consumers {
@@ -542,7 +643,7 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 	})
 	for _, c := range sorted {
 		node := f.node()
-		connectNode(c.i, func(j int) { f.edge(outputs[j], node, 1e9) })
+		connectNode(c.i, func(inJ int) { f.edge(inJ+1, node, 1e9) })
 		e := f.edge(node, sink, 0)
 		workspace.receivers = append(workspace.receivers, edgeRef{int32(c.i), int32(e)})
 	}
@@ -588,9 +689,11 @@ func solveUtility(w *World, field string, producers []supply, consumers []demand
 		start = end
 	}
 	amounts := func(refs []edgeRef) map[int]float64 {
-		r := make(map[int]float64, len(refs))
+		r := make(map[int]float64, minInt(len(refs), 64))
 		for _, ref := range refs {
-			r[int(ref.tile)] = math.Max(0, f.capacity[ref.edge^1])
+			if v := f.capacity[ref.edge^1]; v > 0 {
+				r[int(ref.tile)] = v
+			}
 		}
 		return r
 	}
@@ -616,7 +719,7 @@ func combineUsage(a, b map[int]float64) map[int]float64 {
 	}
 	return r
 }
-func chargeStorage(w *World, field string, sources []supply, main flowResult, stores []store, workspace *utilityWorkspace) flowResult {
+func chargeStorage(w *World, field string, sources []supply, main flowResult, stores []store, workspace *utilityWorkspace, preConduits []conduitCell) flowResult {
 	remaining := []supply{}
 	for _, s := range sources {
 		if !s.storage {
@@ -632,115 +735,187 @@ func chargeStorage(w *World, field string, sources []supply, main flowResult, st
 			}
 		}
 	}
-	return solveUtility(w, field, remaining, targets, main.used, workspace)
+	return solveUtilityConduits(w, field, remaining, targets, main.used, workspace, preConduits)
 }
 func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 	workspace := &utilityWorkspace{}
 	stocks := factoryStocks(w)
-	cellCount := w.CellCount()
-	pDemands := make([]float64, cellCount)
-	wDemands := make([]float64, cellCount)
-	genCap := make([]float64, cellCount)
-	pumpCap := make([]float64, cellCount)
-	treatCap := make([]float64, cellCount)
+	sparse := w.IsSparse()
+	var pDemands, wDemands, genCap, pumpCap, treatCap []float64
+	var spDemands, swDemands, sGenCap, sPumpCap, sTreatCap map[int]float64
+	if sparse {
+		spDemands = make(map[int]float64, len(status))
+		swDemands = make(map[int]float64, len(status))
+		sGenCap = map[int]float64{}
+		sPumpCap = map[int]float64{}
+		sTreatCap = map[int]float64{}
+	} else {
+		cellCount := w.CellCount()
+		pDemands = make([]float64, cellCount)
+		wDemands = make([]float64, cellCount)
+		genCap = make([]float64, cellCount)
+		pumpCap = make([]float64, cellCount)
+		treatCap = make([]float64, cellCount)
+	}
+	getP := func(i int) float64 {
+		if sparse {
+			return spDemands[i]
+		}
+		return pDemands[i]
+	}
+	getW := func(i int) float64 {
+		if sparse {
+			return swDemands[i]
+		}
+		return wDemands[i]
+	}
+	type bldgInfo struct {
+		i        int
+		building Key
+		road     bool
+	}
+	allBuildings := make([]bldgInfo, 0, len(status))
+	cableConduits := make([]conduitCell, 0, len(status))
+	pipeConduits := make([]conduitCell, 0, len(status))
+	sewerConduits := make([]conduitCell, 0, len(status))
 	consumers := make([]demand, 0, len(status))
 	generators := []supply{}
 	batteries, tanks := []store{}, []store{}
 	solarFactor := 8 * (.65 + .35*math.Cos(float64(w.Month%12)/12*math.Pi*2))
-	for i := range w.Tiles {
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if u := t.U; u != 0 {
+			if lvl := u & 3; lvl > 0 {
+				cableConduits = append(cableConduits, conduitCell{int32(i), lvl})
+			}
+			if lvl := (u >> 2) & 3; lvl > 0 {
+				pipeConduits = append(pipeConduits, conduitCell{int32(i), lvl})
+			}
+			if lvl := (u >> 4) & 3; lvl > 0 {
+				sewerConduits = append(sewerConduits, conduitCell{int32(i), lvl})
+			}
+		}
 		st := status[i]
 		if st == nil {
-			continue
+			return
 		}
-		t := &w.Tiles[i]
+		allBuildings = append(allBuildings, bldgInfo{i: i, building: t.Building, road: st.Road})
 		p, d := UtilityDemand(*t)
 		if t.Building == "factory" {
 			factor := factoryPlan(w, *t, stocks[i]).UtilityFactor
 			p *= factor
 			d *= factor
 		}
-		pDemands[i] = p
-		wDemands[i] = d
+		if sparse {
+			spDemands[i] = p
+			swDemands[i] = d
+		} else {
+			pDemands[i] = p
+			wDemands[i] = d
+		}
 		if !st.Road {
-			continue
+			return
 		}
 		consumers = append(consumers, demand{i, p, utilityPriority(t.Building)})
 		switch t.Building {
 		case "power":
 			generators = append(generators, supply{i, 30, false})
-			genCap[i] = 30
+			if sparse {
+				sGenCap[i] = 30
+			} else {
+				genCap[i] = 30
+			}
 		case "solar":
 			generators = append(generators, supply{i, solarFactor, false})
-			genCap[i] = solarFactor
+			if sparse {
+				sGenCap[i] = solarFactor
+			} else {
+				genCap[i] = solarFactor
+			}
 		case "battery":
 			batteries = append(batteries, store{i, t.Energy})
 		case "tank":
 			tanks = append(tanks, store{i, t.StoredWater})
 		}
-	}
+	})
 	powerSources := append([]supply{}, generators...)
 	for _, s := range batteries {
 		powerSources = append(powerSources, supply{s.i, math.Min(8, s.stored), true})
 	}
-	power := solveUtility(w, "cable", powerSources, consumers, nil, workspace)
-	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries, workspace)
+	power := solveUtilityConduits(w, "cable", powerSources, consumers, nil, workspace, cableConduits)
+	powerCharge := chargeStorage(w, "cable", powerSources, power, batteries, workspace, cableConduits)
 	powered := func(i int) bool {
-		need := pDemands[i]
+		need := getP(i)
 		return need == 0 || power.delivered[i] >= need-1e-7
 	}
 	pumps, treatment := []supply{}, []supply{}
 	waterDemand := make([]demand, 0, len(consumers))
-	for i := range w.Tiles {
-		st := status[i]
-		if st == nil || !st.Road {
+	for _, b := range allBuildings {
+		if !b.road {
 			continue
 		}
-		t := &w.Tiles[i]
+		i := b.i
 		if powered(i) {
-			switch t.Building {
+			switch b.building {
 			case "water":
 				pumps = append(pumps, supply{i, 30, false})
 				treatment = append(treatment, supply{i, 30, false})
-				pumpCap[i] = 30
-				treatCap[i] = 30
+				if sparse {
+					sPumpCap[i] = 30
+					sTreatCap[i] = 30
+				} else {
+					pumpCap[i] = 30
+					treatCap[i] = 30
+				}
 			case "well":
 				pumps = append(pumps, supply{i, 60, false})
-				pumpCap[i] = 60
+				if sparse {
+					sPumpCap[i] = 60
+				} else {
+					pumpCap[i] = 60
+				}
 			case "sewage":
 				treatment = append(treatment, supply{i, 80, false})
-				treatCap[i] = 80
+				if sparse {
+					sTreatCap[i] = 80
+				} else {
+					treatCap[i] = 80
+				}
 			}
 		}
-		waterDemand = append(waterDemand, demand{i, wDemands[i], utilityPriority(t.Building)})
+		waterDemand = append(waterDemand, demand{i, getW(i), utilityPriority(b.building)})
 	}
 	waterSources := append([]supply{}, pumps...)
 	for _, s := range tanks {
 		waterSources = append(waterSources, supply{s.i, math.Min(8, s.stored), true})
 	}
-	water := solveUtility(w, "pipe", waterSources, waterDemand, nil, workspace)
-	waterCharge := chargeStorage(w, "pipe", waterSources, water, tanks, workspace)
+	water := solveUtilityConduits(w, "pipe", waterSources, waterDemand, nil, workspace, pipeConduits)
+	waterCharge := chargeStorage(w, "pipe", waterSources, water, tanks, workspace, pipeConduits)
 	sewageDemand := make([]demand, len(waterDemand))
 	for idx, c := range waterDemand {
 		ratio := .8
-		if w.Tiles[c.i].Building == "farm" {
+		if w.TileAt(c.i).Building == "farm" {
 			ratio = .1
 		}
 		sewageDemand[idx] = demand{c.i, water.delivered[c.i] * ratio, c.priority}
 	}
-	sewage := solveUtility(w, "sewer", treatment, sewageDemand, nil, workspace)
+	sewage := solveUtilityConduits(w, "sewer", treatment, sewageDemand, nil, workspace, sewerConduits)
 	out := UtilityAnalysis{Services: make(map[int]UtilityService, len(status)), NetworkUsage: map[string]map[int]float64{"cable": combineUsage(power.used, powerCharge.used), "pipe": combineUsage(water.used, waterCharge.used), "sewer": sewage.used}, BatteryChanges: []Change{}, TankChanges: []Change{}}
-	for i := range w.Tiles {
-		if status[i] == nil {
-			continue
-		}
-		p, d := pDemands[i], wDemands[i]
+	for _, b := range allBuildings {
+		i := b.i
+		p, d := getP(i), getW(i)
 		ratio := .8
-		if w.Tiles[i].Building == "farm" {
+		if b.building == "farm" {
 			ratio = .1
 		}
 		wDel := water.delivered[i]
 		waste := wDel * ratio
 		sDel := sewage.delivered[i]
+		var gOut, pOut, tOut float64
+		if sparse {
+			gOut, pOut, tOut = sGenCap[i], sPumpCap[i], sTreatCap[i]
+		} else {
+			gOut, pOut, tOut = genCap[i], pumpCap[i], treatCap[i]
+		}
 		out.Services[i] = UtilityService{
 			Power:          powered(i),
 			Water:          wDel >= d-1e-7,
@@ -751,9 +926,9 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 			WaterDelivered: wDel,
 			SewageDemand:   waste,
 			SewageTreated:  sDel,
-			PowerOutput:    genCap[i],
-			WaterOutput:    pumpCap[i],
-			SewageOutput:   treatCap[i],
+			PowerOutput:    gOut,
+			WaterOutput:    pOut,
+			SewageOutput:   tOut,
 		}
 	}
 	r := &out.Report
@@ -798,11 +973,11 @@ func AnalyzeUtilities(w *World, status map[int]*Status) UtilityAnalysis {
 }
 func AdvanceStorage(w *World, a UtilityAnalysis) {
 	for _, c := range a.BatteryChanges {
-		t := &w.Tiles[c.I]
+		t := w.MutTile(c.I)
 		t.Energy = math.Max(0, math.Min(24, t.Energy+c.Delta))
 	}
 	for _, c := range a.TankChanges {
-		t := &w.Tiles[c.I]
+		t := w.MutTile(c.I)
 		t.StoredWater = math.Max(0, math.Min(24, t.StoredWater+c.Delta))
 	}
 }
