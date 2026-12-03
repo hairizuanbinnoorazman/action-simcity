@@ -138,7 +138,7 @@
       "sector": "transport",
       "foodCapacity": 240,
       "foodHandling": 48,
-      "hint": "Stores 240 food; collects up to 48 farm surplus/month after households eat. Needs local road, power, water and sewage. Supplies homes during farm-route interruptions. Removing it destroys its stored food."
+      "hint": "Stores 240 food; collects up to 48 farm surplus/month after households eat, scaled by reachable logistics staff at month start. New arrivals work next month. Needs local road, power, water and sewage. Supplies homes during farm-route interruptions. Removing it destroys its stored food."
     },
     "power": {
       "name": "Power plant",

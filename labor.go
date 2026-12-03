@@ -605,7 +605,7 @@ func planProductionStaff(w *World, a *Analysis, workspace *transportWorkspace) (
 	active := false
 	for i, st := range a.Status {
 		kind := w.TileAt(i).Building
-		if st.Active && (kind == "farm" || kind == "factory" || kind == "lab") {
+		if st.Active && (kind == "farm" || kind == "factory" || kind == "lab" || kind == "foodStore") {
 			active = true
 			break
 		}

@@ -1,9 +1,19 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"sort"
 )
+
+type FoodStoreHandling struct {
+	Required int     `json:"required"`
+	Staff    float64 `json:"staff"`
+	Factor   float64 `json:"factor"`
+	Nominal  float64 `json:"nominal"`
+	Limit    float64 `json:"limit"`
+	Reason   string  `json:"reason"`
+}
 
 type FoodStoreState struct {
 	Stored   float64 `json:"stored"`
@@ -43,7 +53,7 @@ func analyzeFoodStores(w *World, a *Analysis) map[int]FoodStoreState {
 		case store.Stored >= store.Capacity-1e-7:
 			store.Reason = "Full; households can draw from this reserve."
 		default:
-			store.Reason = "Collects reachable farm surplus after household meals; homes can use this reserve."
+			store.Reason = "Services ready; farm-surplus intake also needs beginning-of-month logistics workers. Homes can draw from existing stock."
 		}
 		stores[i] = store
 	}
@@ -53,7 +63,7 @@ func analyzeFoodStores(w *World, a *Analysis) map[int]FoodStoreState {
 // Food transfers change its origin, never the city balance. Stores collect only
 // farm surplus after current residents and accepted newcomers receive meals.
 // Other stores and anonymous/border reserves are never chased as refill stock.
-func fillFoodStores(w *World, a *Analysis, report *FoodReport) {
+func fillFoodStores(w *World, a *Analysis, report *FoodReport, staff *laborAssignments) {
 	var router *goodsRouter
 	stores := a.FoodSupply
 	if stores == nil {
@@ -64,13 +74,34 @@ func fillFoodStores(w *World, a *Analysis, report *FoodReport) {
 		indices = append(indices, at)
 	}
 	sort.Ints(indices)
+	if len(indices) > 0 {
+		report.StoreHandling = map[int]FoodStoreHandling{}
+	}
 	for _, to := range indices {
 		t := w.TileAt(to)
-		if t.Building != "foodStore" || a.Status[to] == nil || !a.Status[to].Active {
+		if t.Building != "foodStore" {
 			continue
 		}
 		store := foodStoreLimits(t)
-		room := math.Min(store.Handling, math.Max(0, store.Capacity-foodAtStore(w, to)))
+		h := FoodStoreHandling{Required: BuildingJobs(w, t), Nominal: store.Handling}
+		st := a.Status[to]
+		if st != nil {
+			h.Reason = st.Reason
+			if st.Active {
+				h.Factor = staff.fraction(st.Component, "transport")
+				h.Staff = float64(h.Required) * h.Factor
+				h.Reason = "Intake uses pooled beginning-of-month logistics staffing."
+				if h.Factor == 0 {
+					h.Reason = "No reachable logistics workers allocated at month start."
+				}
+			}
+		}
+		h.Limit = h.Nominal * h.Factor
+		report.StoreHandling[to] = h
+		if st == nil || !st.Active {
+			continue
+		}
+		room := math.Min(h.Limit, math.Max(0, store.Capacity-foodAtStore(w, to)))
 		if room <= 1e-7 {
 			continue
 		}
@@ -108,4 +139,25 @@ func fillFoodStores(w *World, a *Analysis, report *FoodReport) {
 			}
 		}
 	}
+}
+
+func validateFoodStoreHandling(w *World, r *FoodReport) error {
+	if r.StoreHandling == nil {
+		return nil
+	} // Historical intake reports predate staffing.
+	if len(r.StoreHandling) > w.CellCount() {
+		return fmt.Errorf("too many food-store handling records")
+	}
+	for i, h := range r.StoreHandling {
+		level := h.Required / 8
+		if !w.validTile(i) || h.Required < 8 || h.Required > 24 || h.Required%8 != 0 || !nonnegative(h.Staff, h.Factor, h.Nominal, h.Limit) || !finite(h.Staff) || !finite(h.Factor) || !finite(h.Nominal) || !finite(h.Limit) || h.Factor > 1 || h.Nominal != catalog.Tools["foodStore"].FoodHandling*float64(level) || math.Abs(h.Staff-float64(h.Required)*h.Factor) > 1e-7 || math.Abs(h.Limit-h.Nominal*h.Factor) > 1e-7 || r.ByStore[i] > h.Limit+1e-7 {
+			return fmt.Errorf("invalid food-store staffing or intake")
+		}
+	}
+	for i := range r.ByStore {
+		if _, ok := r.StoreHandling[i]; !ok {
+			return fmt.Errorf("food store receipt without handling record")
+		}
+	}
+	return nil
 }

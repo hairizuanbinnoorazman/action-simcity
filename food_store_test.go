@@ -14,12 +14,24 @@ func foodStoreCity(t *testing.T) (*World, int) {
 }
 func TestFoodStoreTransfersConserveStockAndRespectCapacity(t *testing.T) {
 	w, store := foodStoreCity(t)
+	for x := 32; x <= 39; x++ {
+		put(t, w, x, 63, "home")
+		w.Tiles[63*Size+x].Pop = 20
+	}
+	w.Population = Population(w)
+	for x := 20; x <= 40; x++ {
+		for _, k := range []string{"cable", "pipe", "sewer"} {
+			put(t, w, x, 64, k)
+		}
+	}
 	farm := 63*Size + 22
 	w.Food = 500
 	w.FoodStocks = []GoodsStock{{farm, "farm", 500}}
 	for month := 0; month < 6; month++ {
 		r := newFoodReport()
-		fillFoodStores(w, Analyze(w), r)
+		a := Analyze(w)
+		staff, _ := planProductionStaff(w, a, &transportWorkspace{})
+		fillFoodStores(w, a, r, staff)
 		if month < 5 {
 			closeNumber(t, r.Stored, 48)
 			closeNumber(t, r.ByStore[store], 48)
@@ -50,7 +62,9 @@ func TestFoodStoreTransfersConserveStockAndRespectCapacity(t *testing.T) {
 	w.FoodStocks = []GoodsStock{{store, "foodStore", 100}}
 	w.Food = 500
 	r := newFoodReport()
-	fillFoodStores(w, Analyze(w), r)
+	a := Analyze(w)
+	staff, _ := planProductionStaff(w, a, &transportWorkspace{})
+	fillFoodStores(w, a, r, staff)
 	if r.Stored != 0 || foodAtStore(w, 63*Size+31) != 0 {
 		t.Fatal("store moved stock from another store or anonymous reserves")
 	}
