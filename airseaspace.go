@@ -184,7 +184,7 @@ func (wi *WaterIndex) hasExternalAccess(anchor int) bool {
 	return false
 }
 
-func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport, immigration ...*ImmigrationReport) (*MaritimeReport, *AviationReport, float64) {
+func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, goods *GoodsReport, food *FoodReport, immigration ...*ImmigrationReport) (*MaritimeReport, *AviationReport, float64) {
 	mar := &MaritimeReport{}
 	avi := &AviationReport{}
 	totalRev := 0.0
@@ -265,7 +265,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 				return
 			}
 			mar.CargoPorts++
-			mar.CargoImported += goods.ImportsByGateway[i]
+			mar.CargoImported += goods.ImportsByGateway[i] + food.ImportsByGateway[i]
 			if w.Goods > 15 {
 				cap := deliverGoods(w, a, goods, i, math.Min(w.Goods-10, 18.0*staffShare), "port export", false, -1)
 				if cap > 0 {
@@ -315,7 +315,7 @@ func StepMaritimeAndAviation(w *World, a *Analysis, transport *TransportReport, 
 			}
 			avi.CargoAirfields++
 			avi.RunwaySlots += 6
-			inbound := goods.ImportsByGateway[i]
+			inbound := goods.ImportsByGateway[i] + food.ImportsByGateway[i]
 			avi.AirCargoImported += inbound
 			arrivalFlights := int(math.Ceil(inbound / 3))
 			avi.CargoArrivalFlights += arrivalFlights

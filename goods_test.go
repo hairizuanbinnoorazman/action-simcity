@@ -139,14 +139,14 @@ func TestGoodsImportsArriveAtDeclaredGateways(t *testing.T) {
 			closeNumber(t, w.Money, money-30*tc.cost)
 			for month := 1; month < tc.delay; month++ {
 				r := newGoodsReport(w)
-				advanceGoodsImports(w, a, r)
+				advanceCargoImports(w, a, r)
 				w.Month++
 				if r.Imported != 0 || w.Goods != 0 {
 					t.Fatal("cargo materialized before arrival")
 				}
 			}
 			r := newGoodsReport(w)
-			advanceGoodsImports(w, a, r)
+			advanceCargoImports(w, a, r)
 			w.Month++
 			expected := math.Min(30, tc.capacity)
 			closeNumber(t, w.Goods, expected)
@@ -154,7 +154,7 @@ func TestGoodsImportsArriveAtDeclaredGateways(t *testing.T) {
 				t.Fatal("wrong imported stock origin or invented inbound road traffic")
 			}
 			for w.GoodsImports[0].Status != "delivered" {
-				advanceGoodsImports(w, a, newGoodsReport(w))
+				advanceCargoImports(w, a, newGoodsReport(w))
 				w.Month++
 			}
 			closeNumber(t, w.Goods, 30)
@@ -174,7 +174,7 @@ func TestGoodsImportsArriveAtDeclaredGateways(t *testing.T) {
 				t.Fatal("gateway goods teleported across road cut")
 			}
 			before := w.Goods
-			advanceGoodsImports(w, a, newGoodsReport(w))
+			advanceCargoImports(w, a, newGoodsReport(w))
 			if w.Goods != before {
 				t.Fatal("import delivered twice")
 			}
@@ -193,7 +193,7 @@ func TestGoodsImportCutSaveResumeAndPartialCancellation(t *testing.T) {
 	w.Month = 1
 	put(t, w, 0, 64, "bulldoze")
 	r := newGoodsReport(w)
-	advanceGoodsImports(w, Analyze(w), r)
+	advanceCargoImports(w, Analyze(w), r)
 	if w.GoodsImports[0].Status != "waiting" || r.Imported != 0 || w.Goods != 80 {
 		t.Fatal("import bypassed missing entry road")
 	}
@@ -208,7 +208,7 @@ func TestGoodsImportCutSaveResumeAndPartialCancellation(t *testing.T) {
 	w = loaded
 	put(t, w, 0, 64, "road")
 	r = newGoodsReport(w)
-	advanceGoodsImports(w, Analyze(w), r)
+	advanceCargoImports(w, Analyze(w), r)
 	if r.Imported != 48 || w.GoodsImports[0].Remaining != 12 {
 		t.Fatal("border handling limit ignored")
 	}
@@ -221,7 +221,7 @@ func TestGoodsImportCutSaveResumeAndPartialCancellation(t *testing.T) {
 		t.Fatal("duplicate refund")
 	}
 	w.Month++
-	advanceGoodsImports(w, Analyze(w), newGoodsReport(w))
+	advanceCargoImports(w, Analyze(w), newGoodsReport(w))
 	closeNumber(t, w.Goods, 128)
 	if err := ValidateWorld(w); err != nil {
 		t.Fatal(err)
@@ -416,8 +416,8 @@ func TestGoodsCargoAirportArrivalAndExportShareSixSlots(t *testing.T) {
 		t.Fatal("import refused")
 	}
 	r := newGoodsReport(w)
-	advanceGoodsImports(w, a, r)
-	_, avi, _ := StepMaritimeAndAviation(w, a, nil, r)
+	advanceCargoImports(w, a, r)
+	_, avi, _ := StepMaritimeAndAviation(w, a, nil, r, newFoodReport())
 	if avi.CargoArrivalFlights != 4 || avi.AirCargoExported != 6 || avi.FlightsHandled != 6 || avi.RunwaySlots != 6 {
 		t.Fatalf("cargo arrival/export runway overbooking: %+v", avi)
 	}

@@ -20,19 +20,21 @@ type FoodHome struct {
 	Unlocated float64 `json:"unlocated"`
 }
 type FoodReport struct {
-	StoreHandling  map[int]FoodStoreHandling `json:"storeHandling,omitempty"`
-	Farms          map[int]FarmHarvest       `json:"farms,omitempty"`
-	HarvestWorkers int                       `json:"harvestWorkers,omitempty"`
-	Stored         float64                   `json:"stored,omitempty"`
-	ByStore        map[int]float64           `json:"byStore,omitempty"`
-	Requested      float64                   `json:"requested"`
-	Delivered      float64                   `json:"delivered"`
-	UnlocatedUsed  float64                   `json:"unlocatedUsed"`
-	Unmet          float64                   `json:"unmet"`
-	Lost           float64                   `json:"lost"`
-	Homes          map[int]FoodHome          `json:"homes"`
-	RoadPasses     map[int]float64           `json:"roadPasses"`
-	Movements      []GoodsMovement           `json:"movements"`
+	Imported         float64                   `json:"imported,omitempty"`
+	ImportsByGateway map[int]float64           `json:"importsByGateway,omitempty"`
+	StoreHandling    map[int]FoodStoreHandling `json:"storeHandling,omitempty"`
+	Farms            map[int]FarmHarvest       `json:"farms,omitempty"`
+	HarvestWorkers   int                       `json:"harvestWorkers,omitempty"`
+	Stored           float64                   `json:"stored,omitempty"`
+	ByStore          map[int]float64           `json:"byStore,omitempty"`
+	Requested        float64                   `json:"requested"`
+	Delivered        float64                   `json:"delivered"`
+	UnlocatedUsed    float64                   `json:"unlocatedUsed"`
+	Unmet            float64                   `json:"unmet"`
+	Lost             float64                   `json:"lost"`
+	Homes            map[int]FoodHome          `json:"homes"`
+	RoadPasses       map[int]float64           `json:"roadPasses"`
+	Movements        []GoodsMovement           `json:"movements"`
 }
 
 func locatedFood(w *World) float64 {
@@ -247,12 +249,12 @@ func validateFood(w *World) error {
 		}
 		seen[foodOrigin{s.Origin, s.Kind}] = true
 		switch s.Kind {
-		case "farm", "foodStore":
+		case "farm", "foodStore", "cargoPort", "cargoAirport":
 			if s.Kind == "foodStore" && s.Amount > foodStoreLimits(w.TileAt(s.Origin)).Capacity+1e-6 {
 				return fmt.Errorf("food store over capacity")
 			}
 			if w.TileAt(s.Origin).Building != Key(s.Kind) {
-				return fmt.Errorf("food farm origin no longer exists")
+				return fmt.Errorf("food origin no longer exists")
 			}
 		case "border":
 			i := s.Origin
@@ -298,6 +300,19 @@ func validateFood(w *World) error {
 	}
 	if err := validateFoodStoreHandling(w, r); err != nil {
 		return err
+	}
+	if !finite(r.Imported) || r.Imported < 0 || r.Imported > 1e12 || len(r.ImportsByGateway) > w.CellCount() {
+		return fmt.Errorf("invalid food imports report")
+	}
+	imported := 0.0
+	for i, n := range r.ImportsByGateway {
+		if !w.validTile(i) || !finite(n) || n < 0 || n > 1e12 {
+			return fmt.Errorf("invalid food gateway receipts")
+		}
+		imported += n
+	}
+	if math.Abs(imported-r.Imported) > 1e-6 {
+		return fmt.Errorf("food import receipts do not reconcile")
 	}
 	stored := 0.0
 	for i, n := range r.ByStore {

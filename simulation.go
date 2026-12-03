@@ -36,7 +36,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
 	goods := newGoodsReport(w)
-	advanceGoodsImports(w, a, goods)
+	foodArrivals := advanceCargoImports(w, a, goods)
 	factoryStockIdx := make(map[int]int, len(w.GoodsStocks))
 	for j, lot := range w.GoodsStocks {
 		if lot.Kind == "factory" {
@@ -176,6 +176,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	}
 	population := Population(w)
 	food := foodPlan.commit(w)
+	food.Imported = foodArrivals.Imported
+	food.ImportsByGateway = foodArrivals.ImportsByGateway
 	food.Farms = harvest
 	food.HarvestWorkers = harvestWorkers
 	fillFoodStores(w, a, food, staff)
@@ -252,7 +254,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	pollution := StepPollution(w, a, transport)
 	labor, laborAndProgramCost := StepLaborAndUnrest(w, a, transport, civic, pollution, foodShortage)
 	tourism, tourismNet, mallRedirected := StepTourism(w, a, transport, civic, pollution, sold*8, goods)
-	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport, goods, immigration)
+	maritime, aviation, airSeaRev := StepMaritimeAndAviation(w, a, transport, goods, food, immigration)
 
 	population = Population(w)
 	upkeep += transport.OperatingCost + civic.CrimeLoss + laborAndProgramCost

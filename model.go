@@ -113,20 +113,21 @@ type Last struct {
 	Space            *SpaceReport       `json:"space,omitempty"`
 }
 type World struct {
-	ZoneBlockers         map[int]ZoneUtilityBlocker `json:"zoneBlockers,omitempty"`
-	FoodStocks           []GoodsStock               `json:"foodStocks,omitempty"`
-	Immigration          *ImmigrationState          `json:"immigration,omitempty"`
-	Traffic              *TrafficState              `json:"traffic,omitempty"`
-	ZoneCursor           int                        `json:"zoneCursor,omitempty"`
-	GoodsImports         []GoodsImport              `json:"goodsImports,omitempty"`
-	NextGoodsImportID    int                        `json:"nextGoodsImportId,omitempty"`
-	GoodsStocks          []GoodsStock               `json:"goodsStocks,omitempty"`
-	Freight              *FreightState              `json:"freight,omitempty"`
-	Version              int                        `json:"version"`
-	UtilityVersion       int                        `json:"utilityVersion"`
-	Size                 int                        `json:"size"`
-	Tiles                []Tile                     `json:"tiles,omitempty"`
-	SparseTiles          map[int]Tile               `json:"sparseTiles,omitempty"`
+	ZoneBlockers map[int]ZoneUtilityBlocker `json:"zoneBlockers,omitempty"`
+	FoodStocks   []GoodsStock               `json:"foodStocks,omitempty"`
+	Immigration  *ImmigrationState          `json:"immigration,omitempty"`
+	Traffic      *TrafficState              `json:"traffic,omitempty"`
+	ZoneCursor   int                        `json:"zoneCursor,omitempty"`
+	// Legacy JSON names retain the shared resource-tagged cargo queue.
+	GoodsImports         []GoodsImport `json:"goodsImports,omitempty"`
+	NextGoodsImportID    int           `json:"nextGoodsImportId,omitempty"`
+	GoodsStocks          []GoodsStock  `json:"goodsStocks,omitempty"`
+	Freight              *FreightState `json:"freight,omitempty"`
+	Version              int           `json:"version"`
+	UtilityVersion       int           `json:"utilityVersion"`
+	Size                 int           `json:"size"`
+	Tiles                []Tile        `json:"tiles,omitempty"`
+	SparseTiles          map[int]Tile  `json:"sparseTiles,omitempty"`
 	chunks               map[int]*TileChunk
 	chunkRows            []chunkRow
 	chunkRowsDirty       bool

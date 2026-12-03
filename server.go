@@ -53,6 +53,7 @@ func (p *published) exportWorld() []byte {
 	})
 	return p.world
 }
+
 type Placement struct {
 	X    int    `json:"x"`
 	Y    int    `json:"y"`
@@ -407,9 +408,11 @@ func (e *Engine) execute(cmd Command) commandReply {
 		} else {
 			result = SpaceCommand(next, e.analysis, cmd.Action, int(cmd.Value))
 		}
+	case "food_import":
+		result = OrderFoodImport(next, e.analysis, cmd.Tile, cmd.Amount)
 	case "goods_import":
 		result = OrderGoodsImport(next, e.analysis, cmd.Tile, cmd.Amount)
-	case "cancel_goods_import":
+	case "cancel_goods_import", "cancel_import":
 		if !finite(cmd.Value) || cmd.Value != float64(int(cmd.Value)) {
 			result = failure("Import ID must be an integer.")
 		} else {

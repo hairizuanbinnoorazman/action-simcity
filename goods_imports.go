@@ -2,7 +2,9 @@ package main
 
 import "fmt"
 
-type GoodsImport struct {
+// Empty Resource preserves legacy manufactured-goods orders in the shared queue.
+type CargoImport struct {
+	Resource  string  `json:"resource,omitempty"`
 	ID        int     `json:"id"`
 	Gateway   int     `json:"gateway"`
 	Kind      string  `json:"kind"`
@@ -12,6 +14,9 @@ type GoodsImport struct {
 	Arrival   int     `json:"arrival"`
 	Status    string  `json:"status"`
 }
+
+// GoodsImport is retained for source/save compatibility; Resource tags food orders.
+type GoodsImport = CargoImport
 
 func importSpec(w *World, at int) (string, float64, int, float64) {
 	if !w.validTile(at) {
@@ -29,11 +34,37 @@ func importSpec(w *World, at int) (string, float64, int, float64) {
 	}
 	return "", 0, 0, 0
 }
-func OrderGoodsImport(w *World, a *Analysis, at int, amount float64) Result {
-	if !finite(amount) || amount < 1 || amount > 60 || amount != float64(int(amount)) {
-		return failure("Order 1–60 whole goods.")
+func importResource(o GoodsImport) string {
+	if o.Resource == "food" {
+		return "food"
 	}
-	kind, cost, delay, _ := importSpec(w, at)
+	return "goods"
+}
+func cargoImportSpec(w *World, at int, resource string) (string, float64, int, float64) {
+	kind, cost, delay, capacity := importSpec(w, at)
+	if resource == "food" {
+		switch kind {
+		case "border":
+			cost = 3
+		case "cargoPort":
+			cost = 2
+		case "cargoAirport":
+			cost = 4
+		}
+	}
+	return kind, cost, delay, capacity
+}
+func OrderFoodImport(w *World, a *Analysis, at int, amount float64) Result {
+	return orderCargoImport(w, a, at, amount, "food")
+}
+func OrderGoodsImport(w *World, a *Analysis, at int, amount float64) Result {
+	return orderCargoImport(w, a, at, amount, "goods")
+}
+func orderCargoImport(w *World, a *Analysis, at int, amount float64, resource string) Result {
+	if !finite(amount) || amount < 1 || amount > 60 || amount != float64(int(amount)) {
+		return failure("Order 1–60 whole units of " + resource + ".")
+	}
+	kind, cost, delay, _ := cargoImportSpec(w, at, resource)
 	if kind == "" || !goodsSourceOpen(w, a, GoodsStock{Origin: at, Kind: kind}) {
 		return failure("Choose an active cargo port, cargo airport or road on the map border.")
 	}
@@ -62,10 +93,14 @@ func OrderGoodsImport(w *World, a *Analysis, at int, amount float64) Result {
 			w.GoodsImports = append(w.GoodsImports[:i], w.GoodsImports[i+1:]...)
 		}
 	}
-	w.GoodsImports = append(w.GoodsImports, GoodsImport{w.NextGoodsImportID, at, kind, amount, amount, cost, w.Month + delay, "transit"})
+	tag := ""
+	if resource == "food" {
+		tag = "food"
+	}
+	w.GoodsImports = append(w.GoodsImports, GoodsImport{ID: w.NextGoodsImportID, Gateway: at, Kind: kind, Amount: amount, Remaining: amount, UnitCost: cost, Arrival: w.Month + delay, Status: "transit", Resource: tag})
 	w.NextGoodsImportID++
 	w.Money -= amount * cost
-	return success(fmt.Sprintf("Import #%d ordered: %.0f goods, $%.0f, first arrival month %d. Gateway handling limits may spread unloading over months.", w.NextGoodsImportID-1, amount, amount*cost, w.Month+delay))
+	return success(fmt.Sprintf("Import #%d ordered: %.0f %s, $%.0f, first arrival month %d. Food and goods share gateway handling in queue order.", w.NextGoodsImportID-1, amount, resource, amount*cost, w.Month+delay))
 }
 func CancelGoodsImport(w *World, id int) Result {
 	for j := range w.GoodsImports {
@@ -79,11 +114,12 @@ func CancelGoodsImport(w *World, id int) Result {
 		refund := o.Remaining * o.UnitCost
 		w.Money += refund
 		o.Status = "cancelled"
-		return success(fmt.Sprintf("Undelivered cargo cancelled; $%.0f refunded. Delivered goods remain in stock.", refund))
+		return success(fmt.Sprintf("Undelivered cargo cancelled; $%.0f refunded. Delivered cargo remains in stock.", refund))
 	}
 	return failure("Import order not found.")
 }
-func advanceGoodsImports(w *World, a *Analysis, r *GoodsReport) {
+func advanceCargoImports(w *World, a *Analysis, r *GoodsReport) *FoodReport {
+	food := &FoodReport{}
 	handled := map[int]float64{}
 	for j := range w.GoodsImports {
 		o := &w.GoodsImports[j]
@@ -101,18 +137,29 @@ func advanceGoodsImports(w *World, a *Analysis, r *GoodsReport) {
 		}
 		handled[o.Gateway] += amount
 		o.Remaining -= amount
-		w.Goods += amount
-		addGoodsStock(w, o.Gateway, o.Kind, amount)
-		r.Imported += amount
-		if r.ImportsByGateway == nil {
-			r.ImportsByGateway = map[int]float64{}
+		if importResource(*o) == "food" {
+			w.Food += amount
+			addFoodStock(w, o.Gateway, o.Kind, amount)
+			food.Imported += amount
+			if food.ImportsByGateway == nil {
+				food.ImportsByGateway = map[int]float64{}
+			}
+			food.ImportsByGateway[o.Gateway] += amount
+		} else {
+			w.Goods += amount
+			addGoodsStock(w, o.Gateway, o.Kind, amount)
+			r.Imported += amount
+			if r.ImportsByGateway == nil {
+				r.ImportsByGateway = map[int]float64{}
+			}
+			r.ImportsByGateway[o.Gateway] += amount
 		}
-		r.ImportsByGateway[o.Gateway] += amount
 		if o.Remaining <= 1e-7 {
 			o.Remaining = 0
 			o.Status = "delivered"
 		}
 	}
+	return food
 }
 func validateGoodsImports(w *World) error {
 	if len(w.GoodsImports) > 201 || w.NextGoodsImportID < 0 {
@@ -125,6 +172,9 @@ func validateGoodsImports(w *World) error {
 			return fmt.Errorf("invalid goods import")
 		}
 		seen[o.ID] = true
+		if o.Resource != "" && o.Resource != "goods" && o.Resource != "food" {
+			return fmt.Errorf("invalid import resource")
+		}
 		expected := 5.0
 		switch o.Kind {
 		case "border":
@@ -137,6 +187,16 @@ func validateGoodsImports(w *World) error {
 		case "cargoPort":
 		default:
 			return fmt.Errorf("invalid goods import gateway")
+		}
+		if importResource(o) == "food" {
+			switch o.Kind {
+			case "border":
+				expected = 3
+			case "cargoPort":
+				expected = 2
+			case "cargoAirport":
+				expected = 4
+			}
 		}
 		if o.UnitCost != expected {
 			return fmt.Errorf("invalid goods import price")

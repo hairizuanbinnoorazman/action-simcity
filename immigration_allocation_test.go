@@ -169,7 +169,7 @@ func TestImmigrationAirArrivalsShareRunwaySlots(t *testing.T) {
 	if r.Boarded != 8 || r.Settled != 8 {
 		t.Fatalf("airport did not admit arrivals: %+v", r)
 	}
-	_, avi, _ := StepMaritimeAndAviation(w, Analyze(w), nil, newGoodsReport(w), r)
+	_, avi, _ := StepMaritimeAndAviation(w, Analyze(w), nil, newGoodsReport(w), newFoodReport(), r)
 	if avi.ImmigrationFlights != 1 || avi.ImmigrantArrivals != 8 || avi.FlightsHandled < 1 || avi.FlightsHandled > avi.RunwaySlots {
 		t.Fatalf("immigration flight absent or doublebooked runway: %+v", avi)
 	}
