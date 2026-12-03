@@ -340,7 +340,7 @@ function focusInspector(scroll = true) {
   if (!scroll) return;
   const box = $('inspector-box');
   if (box) {
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    ($('inspector').querySelector('.store-summary') || box).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     box.classList.add('flash');
     clearTimeout(inspectorFlashTimer);
     inspectorFlashTimer = setTimeout(() => box.classList.remove('flash'), 900);
@@ -721,7 +721,11 @@ function foodInspector(anchor) {
   if(t.building==='farm'){const stock=(world.foodStocks||[]).filter(s=>s.origin===anchor&&s.kind==='farm').reduce((n,s)=>n+s.amount,0);text+=`<br>Farm harvest inventory · live: ${foodFmt(stock)} food. Harvest stays here until delivered; removing the farm destroys its remaining food. Local road frontage and farm services do not guarantee a continuous delivery route to customers.`;}
   if(t.building==='farm'){const harvest=world.last.foodLogistics?.farms?.[anchor];if(harvest)text+=`<br><b>Harvest · completed M${world.month}</b><br>Allocated agricultural staff share at month start: ${foodFmt(harvest.staff)} / ${harvest.required}<br>Produced ${foodFmt(harvest.produced)} / ${foodFmt(harvest.potential)} potential food · ${escHtml(harvest.reason)}<br>Farms share reachable agriculture workers in their job district. New arrivals enter production next month; stored food can still be collected while roads and services permit.`;else text+='<br>No completed harvest yet. Harvest needs workers; starting food supports the first arrivals.';}
   if(t.building==='farm'){const access=analysis.foodSupply?.farms?.[anchor];if(access){text+=`<br><b>Food recipient access · live</b><br>Occupied homes: ${access.homes?'reachable':'none reachable by road'}<br>Operating food stores: ${access.stores?'reachable':'none reachable by road'}<br><span class="${access.isolated?'warning-text':''}">${escHtml(access.reason)}</span>`;if(access.exampleHome>=0)text+=`<br>Example occupied home: (${access.exampleHome%SIZE}, ${Math.floor(access.exampleHome/SIZE)})`;if(access.exampleStore>=0)text+=`<br>Example operating food store: (${access.exampleStore%SIZE}, ${Math.floor(access.exampleStore/SIZE)})`;}}
-  if(t.building==='foodStore'){const store=analysis.foodSupply?.stores?.[anchor];if(store)text+=`<br>Food store · live: ${foodFmt(store.stored)} / ${foodFmt(store.capacity)} food · nominal intake ceiling ${foodFmt(store.handling)}/month before staffing<br>${escHtml(store.reason)}<br>Farm surplus loads after households eat. Homes draw from this reserve on reachable roads; removing the store destroys its food.`;const h=world.last.foodLogistics?.storeHandling?.[anchor];if(h)text+=`<br><b>Store intake · completed M${world.month}</b><br>Allocated logistics staff at month start: ${foodFmt(h.staff)} / ${h.required}<br>Staffed intake limit: ${foodFmt(h.limit)} / ${foodFmt(h.nominal)} food · received ${foodFmt(world.last.foodLogistics?.byStore?.[anchor]||0)}<br>${escHtml(h.reason)}<br>New arrivals work next month. This limit applies to collecting farm surplus; existing stocked food still supplies reachable homes while services permit.`;}
+  if(t.building==='foodStore') {
+    const store=analysis.foodSupply?.stores?.[anchor],h=world.last.foodLogistics?.storeHandling?.[anchor];
+    if(store)text+=`<div class="ledger store-summary"><b>Food store · live:</b> ${foodFmt(store.stored)} / ${foodFmt(store.capacity)} food${h?`<br><b>Intake · completed M${world.month}</b>${metric('Staff at month start',`${foodFmt(h.staff)} / ${h.required}`)}${metric('Received / staffed limit',`${foodFmt(world.last.foodLogistics?.byStore?.[anchor]||0)} / ${foodFmt(h.limit)} food`)}`:'<br>No completed intake record yet.'}</div>`;
+    if(store)text+=`<details class="store-help"><summary>Intake rules & status</summary><p>${escHtml(h?.reason||store.reason)} Nominal intake ceiling: ${foodFmt(store.handling)}/month before staffing. Logistics staff is shared within the job district; new arrivals work next month. Farm surplus loads after households eat, within remaining storage space. This limit applies to collecting surplus; existing stock still feeds reachable homes while services permit. Removing the store destroys its food.</p></details>`;
+  }
   if(home)text+=`<br>Food · completed month: ${foodFmt(home.delivered)} / ${foodFmt(home.need)} received${home.unlocated?' · '+foodFmt(home.unlocated)+' from unlocated reserves':''}${home.delivered+1e-7<home.need?' · FOOD SHORTAGE: restore a road route to available stock.':''}`;
   return text;
 }
@@ -1500,6 +1504,7 @@ function renderInspector() {
     }
   }
   $('inspector').innerHTML = `<b>${escHtml(name)}</b> · (${selected % SIZE}, ${Math.floor(selected / SIZE)}) · Elev ${elev}` +
+    (t.building==='foodStore'?foodInspector(anchor):'') +
     (rawTile.partOf ? ` (part of ${anchor % SIZE}, ${Math.floor(anchor / SIZE)})` : '') +
     (isBridge ? '<br>Bridge over navigable waterway (ferries pass beneath)' : '') +
     (isLevelCrossing(rawTile) ? '<br>Level crossing: +$0.40/month · road wait 1.5 min · rail wait 0.75 min · freight uses 4 extra movement units. Bulldoze removes track first, retaining the road.' : '') +
@@ -1513,7 +1518,7 @@ function renderInspector() {
     passengerGatewayInspector(anchor, selected) +
     zoningInspector(anchor) +
     goodsInspector(anchor) +
-    foodInspector(anchor) +
+    (t.building==='foodStore'?'':foodInspector(anchor)) +
     researchInspector(anchor) +
     (t.building === 'freightTerminal' ? `<br>Freight store: ${fmt(t.cargoGoods || 0)} / 48 goods · 12 goods/month handling` : '') +
     `<br>${layers}` +
