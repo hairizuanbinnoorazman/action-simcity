@@ -24,7 +24,7 @@ try {
  await choose('Tools','bulldoze');await place(29,64);const before=w.research;
  await step();w=await snap();assert.equal(w.research,before);assert.equal(w.last.researchActivity.spent,0);assert.equal(w.last.researchActivity.capacity,0);
  const state=await(await page.request.get(BASE_URL+'/api/state')).json();assert.equal(state.analysis.status[lab].active,true,'staff cut must retain lab frontage and services');
- await choose('Tools','inspect');await place(33,63);assert.match(await page.locator('#inspector').innerText(),/No reachable research workers/);
+ await choose('Tools','inspect');await place(33,63);assert.match(await page.locator('#inspector').innerText(),/No reachable research workers/);assert.match(await page.locator('#inspector').innerText(),/Local road frontage: connected/);assert.match(await page.locator('#inspector').innerText(),/Services ready for research; worker access is separate/);
  await page.locator('[data-panel=strategy]').click();assert.match(await page.locator('#panel-content').innerText(),/No staffed, serviced laboratory capacity/);assert.match(await page.locator('#panel-content').innerText(),/spent \$0 \/ \$500/);
  await choose('Streets','road');await place(29,64);await step();w=await snap();assert.ok(w.research>before);assert.ok(w.last.researchActivity.spent>0);
  await page.locator('#save').click();await settled(page);const saved=await snap();await step();await page.locator('#load').click();await settled(page);

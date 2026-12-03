@@ -1473,13 +1473,14 @@ function renderInspector() {
     let statusText = suspendedStation ? 'Service suspended (0 vehicles — raise Fleet in City guide)' : s.reason;
     let isWarn = !s.active || suspendedStation;
     if(s.active&&t.building==='farm')statusText='Services ready for farming; delivery routes are separate.';
+    if(s.active&&t.building==='lab')statusText='Services ready for research; worker access is separate.';
     const unmet=world.last.goodsLogistics?.unmetBySite?.[anchor]||0;
     if(s.active&&unmet) {statusText=`Utilities ready; ${fmt(unmet)} goods unmet last month`;isWarn=true;}
     const factory=t.building==='factory'?analysis.factories?.[anchor]:null;
     if(s.active&&factory&&factory.next<factory.nominal) {statusText='Services ready; '+factory.reason;isWarn=true;}
     const freightReason=t.building==='freightTerminal'?analysis.freight?.terminals.find(f=>f.tile===anchor)?.reason:null;
     if(s.active&&freightReason&&freightReason!=='Operational') {statusText='Utilities ready; freight: '+freightReason;isWarn=true;}
-    statusLine = '<br>' + (['farm','foodStore'].includes(t.building)?'Local road frontage: ':'Road: ') + (s.road ? 'connected' : 'missing') + ' · Power: ' + (s.power ? 'yes' : 'no') + ' · Water: ' + (s.water ? 'yes' : 'no') + ' · Sewer: ' + (s.sewageDemand <= 1e-6 ? 'no demand' : s.sewer ? 'yes' : 'no') + '<br><span class="' + (isWarn ? 'warning-text' : '') + '">' + (isWarn ? '! ' : '✓ ') + escHtml(statusText) + '</span>';
+    statusLine = '<br>' + (['farm','foodStore','lab'].includes(t.building)?'Local road frontage: ':'Road: ') + (s.road ? 'connected' : 'missing') + ' · Power: ' + (s.power ? 'yes' : 'no') + ' · Water: ' + (s.water ? 'yes' : 'no') + ' · Sewer: ' + (s.sewageDemand <= 1e-6 ? 'no demand' : s.sewer ? 'yes' : 'no') + '<br><span class="' + (isWarn ? 'warning-text' : '') + '">' + (isWarn ? '! ' : '✓ ') + escHtml(statusText) + '</span>';
   }
   let outputLine = '';
   if (s && (s.powerOutput > 0 || s.waterOutput > 0 || s.sewageOutput > 0)) {
