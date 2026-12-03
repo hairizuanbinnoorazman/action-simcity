@@ -143,6 +143,7 @@ let terrainRadius = 0, terrainTarget = 0, terrainPreviewText = '', previewAbort 
 let userOverlay = 'normal', autoOverlayActive = false, showAllAttention = false, inspectorFlashTimer = null;
 let dragStartedNoOp = false, dragBuiltCount = 0;
 const draftInputs = new Map();
+const fleetPressurePreviews = new Map();
 const openDisclosures = new Set();
 let draggingRange = false, pendingPanelRender = false;
 window.addEventListener('pointerdown', e => { if (e.target?.matches?.('input[type=range]')) draggingRange = true; }, true);
@@ -893,7 +894,7 @@ function renderPanel() {
         const zeroHint = l.fleet > 0 && world.month > 0 && rides === 0
           ? '<br><span class="warning-text">0 rides last month — inspect a home and Compare commutes to see whether these stops offer a useful route.</span>'
           : '';
-        return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(serviceLabel(l))} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month (${stats?.immigrationPassengers||0} immigration boardings) · ${l.capacity * 2} current monthly ride budget<br>Round trip: ${l.roundTripMinutes.toFixed(1)} min<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(serviceLabel(l))} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(serviceLabel(l))} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div>${lineStopOrderControls(l)}</div>`;
+        return `<div class="transit-card" data-line="${escHtml(l.id)}"><b>${escHtml(serviceLabel(l))} · ${l.stations.length} stops${l.reliability ? ` · ${l.reliability.toFixed(0)}% rel` : ''}</b><p class="description">${l.fleet ? `${l.fleet} ${l.fleet === 1 ? 'vehicle' : 'vehicles'} · ${l.headway.toFixed(1)} min headway` : 'Service suspended'}<br>${rides} one-way rides last month (${stats?.immigrationPassengers||0} immigration boardings) · ${l.capacity * 2} current monthly ride budget<br>Round trip: ${l.roundTripMinutes.toFixed(1)} min<br>Fleet: $${l.operatingCost}/month + infrastructure upkeep${zeroHint}</p><div class="line-controls"><label>Fleet <input aria-label="${escHtml(serviceLabel(l))} fleet" data-draft-key="line-fleet-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fleet" type="number" min="0" max="8" value="${l.fleet}"></label><label>Fare $ <input aria-label="${escHtml(serviceLabel(l))} fare" data-draft-key="line-fare-${escHtml(l.id)}" data-line-id="${escHtml(l.id)}" data-config="fare" type="number" min="0" max="10" value="${l.fare}"></label><button data-apply-line="${escHtml(l.id)}">Apply</button><button data-show-line="${escHtml(l.id)}" class="${isShown ? 'active-show' : ''}" title="${isShown ? 'Clear route highlight' : 'Fit and highlight this service on the map'}">${isShown ? 'Hide' : 'Show'}</button></div>${lineStopOrderControls(l)}${fleetPressureControls(l)}</div>`;
       }).join('');
     }
     if(analysis.traffic?.jammedCells)text+=`<div class="alert">${analysis.traffic.jammedCells} road cells are jammed. Open Traffic for queues and capacity. <button data-traffic-tile="${analysis.traffic.bottlenecks[0].tile}">Inspect worst jam</button></div>`;
@@ -1296,6 +1297,20 @@ function bindLineButtons() {
   document.querySelectorAll('[data-auto-order]').forEach(button=>{
     button.onclick=()=>sendCommand('line-order',{id:button.dataset.autoOrder,stops:[]}).then(r=>toast(r.reason));
   });
+  document.querySelectorAll('[data-config="fleet"]').forEach(input=>input.addEventListener('input',()=>{
+    const card=input.closest('.transit-card'), box=card?.querySelector('[data-fleet-pressure-result]');
+    if(box)box.textContent='Fleet changed. Preview again before applying.';
+  }));
+  document.querySelectorAll('[data-preview-fleet]').forEach(button=>{
+    button.onclick=async()=>{
+      const id=button.dataset.previewFleet, card=button.closest('.transit-card');
+      const fleet=Number(card.querySelector('[data-config="fleet"]').value);
+      if(!Number.isInteger(fleet)||fleet<0||fleet>8)return toast('Fleet must be 0–8.');
+      button.disabled=true;
+      try{const preview=await readAPI('/api/fleet-pressure?id='+encodeURIComponent(id)+'&fleet='+fleet);fleetPressurePreviews.set(id,preview);renderPanel();}
+      catch(error){toast(error.message);button.disabled=false;}
+    };
+  });
   document.querySelectorAll('[data-apply-line]').forEach(button => {
     button.onclick = () => {
       const id = button.dataset.applyLine;
@@ -1314,6 +1329,24 @@ function bindLineButtons() {
       });
     };
   });
+}
+
+function fleetPressureControls(line) {
+  if(!['bus','brt','tram'].includes(line.mode))return '';
+  const preview=fleetPressurePreviews.get(line.id);
+  let text='<p class="description">Check the proposed Fleet value before Apply. Empty operated vehicles also use road capacity.</p>';
+  if(preview){
+    const proposed=Number(draftInputs.get('line-fleet-'+line.id)??line.fleet);
+    const stale=preview.revision!==runtime.revision||preview.instance!==runtime.instance||preview.fleet!==proposed;
+    if(stale)text+='<p class="warning-text">Preview is stale. Refresh for the current city and proposed fleet.</p>';
+    if(!preview.ok)text+='<p>'+escHtml(preview.reason)+'</p>';
+    else {
+      text+=`<p><b>Proposed fleet: ${preview.fleet}</b><br>Each vehicle: ${preview.passesPerVehicle} modeled passes/month × ${preview.unitsPerPass} capacity units/pass per route visit.<br>${preview.overloadedCells?'Public fleets alone exceed capacity on '+preview.overloadedCells+' of '+preview.roadCells+' road cells.':'Public fleets fit the road budget on these '+preview.roadCells+' cells before other traffic.'}<br>Room for this service in the public-only budget: up to ${preview.maxFleet} vehicles (control range 0–8).</p>`;
+      text+=preview.worst.map(cell=>`<div class="ledger">(${cell.tile%SIZE}, ${Math.floor(cell.tile/SIZE)}) · ${cell.visits} route visit(s)<br>This service ${trafficFmt(cell.units)} + other current public fleets ${trafficFmt(cell.otherPublicUnits)} units/month<br>Road budget ${trafficFmt(cell.capacity)} general + ${trafficFmt(cell.reserved)} public-only<br>Existing backlog: ${trafficFmt(cell.backlogUnits)} units (excluded from this scenario)</div>`).join('');
+      text+='<p class="description">'+escHtml(preview.reason)+'</p>';
+    }
+  }
+  return `<div class="fleet-pressure"><button data-preview-fleet="${escHtml(line.id)}">Preview road pressure</button><div data-fleet-pressure-result>${text}</div></div>`;
 }
 
 function lineStopOrderControls(line) {

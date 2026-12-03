@@ -587,6 +587,25 @@ func (e *Engine) Handler() http.Handler {
 		preview.Instance = e.instance
 		_ = json.NewEncoder(w).Encode(preview)
 	})
+	mux.HandleFunc("GET /api/fleet-pressure", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		fleet, err := strconv.Atoi(r.URL.Query().Get("fleet"))
+		id := r.URL.Query().Get("id")
+		if err != nil || fleet < 0 || fleet > 8 || !linePattern.MatchString(id) {
+			http.Error(w, "Invalid service or fleet", 400)
+			return
+		}
+		pub := e.view.Load()
+		if pub == nil || pub.worldObj == nil || pub.analysisObj == nil {
+			http.Error(w, "State unavailable", 503)
+			return
+		}
+		preview := PreviewFleetPressure(pub.worldObj, pub.analysisObj, id, fleet)
+		preview.Revision = pub.revision
+		preview.Instance = e.instance
+		_ = json.NewEncoder(w).Encode(preview)
+	})
 	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", `attachment; filename="civic-frontier.json"`)

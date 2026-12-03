@@ -1051,9 +1051,9 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 		r.CarPasses = map[int]float64{}
 		r.PublicPasses = map[int]float64{}
 		for _, l := range a.Lines {
-			if l.Fleet > 0 && (l.Mode == "bus" || l.Mode == "brt" || l.Mode == "tram") {
+			if l.Fleet > 0 && roadPassengerMode(l.Mode) {
 				for _, cell := range l.Path {
-					r.PublicPasses[cell] += float64(l.Fleet * 8)
+					r.PublicPasses[cell] += float64(l.Fleet * publicPassesPerVehicle)
 				}
 			}
 		}
