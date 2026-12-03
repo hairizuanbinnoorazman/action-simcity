@@ -111,54 +111,119 @@ func (f *FoodSupply) reachable(w *World, a *Analysis, home int) bool {
 	}
 	return false
 }
+func newFoodReport() *FoodReport {
+	return &FoodReport{Homes: map[int]FoodHome{}, RoadPasses: map[int]float64{}, Movements: []GoodsMovement{}}
+}
+func deliverHouseholdFood(w *World, a *Analysis, router *goodsRouter, r *FoodReport, to int, amount float64) {
+	h := r.Homes[to]
+	h.Need += amount
+	need := amount
+	r.Requested += amount
+	for need > 1e-7 && w.Food > 1e-7 {
+		j, path, minutes := router.nearest(a, to, "food", -1)
+		if j < 0 {
+			break
+		}
+		lot := &w.FoodStocks[j]
+		used := math.Min(need, math.Min(lot.Amount, w.Food))
+		from := lot.Origin
+		lot.Amount -= used
+		w.Food -= used
+		need -= used
+		h.Delivered += used
+		r.Delivered += used
+		for _, cell := range path {
+			r.RoadPasses[cell] += used / 6 * 2
+		}
+		if len(r.Movements) < 120 {
+			r.Movements = append(r.Movements, GoodsMovement{from, to, used, "food", append([]int{}, path...), minutes})
+		}
+		if lot.Amount <= 1e-7 {
+			router.invalidateOrigins()
+			compactFoodStocks(w)
+		}
+	}
+	if need > 1e-7 {
+		used := math.Min(need, math.Max(0, w.Food-locatedFood(w)))
+		w.Food -= used
+		need -= used
+		h.Delivered += used
+		h.Unlocated += used
+		r.UnlocatedUsed += used
+	}
+	r.Unmet += math.Max(0, need)
+	r.Homes[to] = h
+}
 func distributeFood(w *World, a *Analysis) *FoodReport {
-	r := &FoodReport{Homes: map[int]FoodHome{}, RoadPasses: map[int]float64{}, Movements: []GoodsMovement{}}
+	report := newFoodReport()
 	router := newGoodsRouter(w)
 	router.food = true
 	w.ForEachActiveTile(func(i int, t *Tile) {
-		if t.Building != "home" || t.Pop <= 0 {
-			return
+		if t.Building == "home" && t.Pop > 0 {
+			deliverHouseholdFood(w, a, router, report, i, float64(t.Pop)*.12)
 		}
-		h := FoodHome{Need: float64(t.Pop) * .12}
-		need := h.Need
-		r.Requested += need
-		for need > 1e-7 && w.Food > 1e-7 {
-			j, path, minutes := router.nearest(a, i, "food", -1)
-			if j < 0 {
+	})
+	return report
+}
+
+// One monthly allocation stages food on detached inventory only. Tile/chunk
+// geometry is shared read-only, avoiding a second dense or sparse world clone.
+// Existing residents eat first; accepted arrivals then consume whole meals from
+// the same remaining stock. No reservation survives the monthly update.
+type monthlyFoodPlan struct {
+	stock    World
+	analysis *Analysis
+	router   *goodsRouter
+	report   *FoodReport
+}
+
+func newMonthlyFoodPlan(w *World, a *Analysis) *monthlyFoodPlan {
+	p := &monthlyFoodPlan{stock: *w, analysis: a, report: newFoodReport()}
+	p.stock.FoodStocks = append([]GoodsStock(nil), w.FoodStocks...)
+	p.router = newGoodsRouter(&p.stock)
+	p.router.food = true
+	w.ForEachActiveTile(func(i int, t *Tile) {
+		if t.Building == "home" && t.Pop > 0 {
+			deliverHouseholdFood(&p.stock, a, p.router, p.report, i, float64(t.Pop)*.12)
+		}
+	})
+	return p
+}
+func (p *monthlyFoodPlan) admit(home, requested int) int {
+	if requested <= 0 {
+		return 0
+	}
+	w, a := &p.stock, p.analysis
+	components := map[int]bool{}
+	for _, front := range goodsEntrances(w, home) {
+		if c := a.RoadLabel(front); c >= 0 {
+			components[c] = true
+		}
+	}
+	available := math.Max(0, w.Food-locatedFood(w))
+	for _, lot := range w.FoodStocks {
+		if lot.Amount <= 1e-7 || !goodsSourceOpen(w, a, lot) {
+			continue
+		}
+		for _, front := range goodsEntrances(w, lot.Origin) {
+			if components[a.RoadLabel(front)] {
+				available += lot.Amount
 				break
 			}
-			lot := &w.FoodStocks[j]
-			used := math.Min(need, math.Min(lot.Amount, w.Food))
-			from := lot.Origin
-			lot.Amount -= used
-			w.Food -= used
-			need -= used
-			h.Delivered += used
-			r.Delivered += used
-			for _, cell := range path {
-				r.RoadPasses[cell] += used / 6 * 2
-			}
-			if len(r.Movements) < 120 {
-				r.Movements = append(r.Movements, GoodsMovement{from, i, used, "food", append([]int{}, path...), minutes})
-			}
-			if lot.Amount <= 1e-7 {
-				router.invalidateOrigins()
-				compactFoodStocks(w)
-			}
 		}
-		if need > 1e-7 {
-			used := math.Min(need, math.Max(0, w.Food-locatedFood(w)))
-			w.Food -= used
-			need -= used
-			h.Delivered += used
-			h.Unlocated = used
-			r.UnlocatedUsed += used
-		}
-		r.Unmet += math.Max(0, need)
-		r.Homes[i] = h
-	})
-	return r
+	}
+	admitted := minInt(requested, maxInt(0, int(math.Floor((math.Min(available, w.Food)+1e-9)/.12))))
+	if admitted > 0 {
+		deliverHouseholdFood(w, a, p.router, p.report, home, float64(admitted)*.12)
+	}
+	return admitted
 }
+func (p *monthlyFoodPlan) commit(w *World) *FoodReport {
+	w.Food = p.stock.Food
+	w.FoodStocks = p.stock.FoodStocks
+	return p.report
+}
+
 func validateFood(w *World) error {
 	if len(w.FoodStocks) > w.CellCount() {
 		return fmt.Errorf("too many food origins")

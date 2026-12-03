@@ -157,12 +157,13 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
 		currentTransport, _ = planTransport(w, a, false, nil, transportWork)
 	}
-	immigration := AllocateImmigration(w, a, wanted, movement, currentTransport)
+	foodPlan := newMonthlyFoodPlan(w, a)
+	immigration := allocateImmigration(w, a, wanted, movement, foodPlan, currentTransport)
 	if timings != nil {
 		timings.Immigration = time.Since(mark)
 	}
 	population := Population(w)
-	food := distributeFood(w, a)
+	food := foodPlan.commit(w)
 	served := food.Delivered + food.UnlocatedUsed
 	foodShortage := food.Unmet > 1e-7
 	if foodShortage {

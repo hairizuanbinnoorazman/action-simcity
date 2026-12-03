@@ -102,6 +102,9 @@ func immigrationHome(r *ImmigrationReport, i int) *ImmigrationHome {
 	return h
 }
 func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *MigrationReport, workerDemand ...*TransportReport) *ImmigrationReport {
+	return allocateImmigration(w, a, wanted, movement, nil, workerDemand...)
+}
+func allocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *MigrationReport, food *monthlyFoodPlan, workerDemand ...*TransportReport) *ImmigrationReport {
 	if w.Immigration == nil {
 		w.Immigration = &ImmigrationState{Queue: []ImmigrationCohort{}}
 	}
@@ -336,6 +339,18 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 							h.Service = service
 						}
 					}
+				}
+			}
+			if n > 0 && food != nil {
+				requested := n
+				n = food.admit(q.Home, n)
+				if n < requested {
+					h.Reason = "Reachable food reserved for existing residents; remaining arrivals need more local supply"
+				}
+				if len(carCells) > 0 {
+					cars = math.Ceil(float64(n) / 2)
+				} else {
+					cars = 0
 				}
 			}
 			if n == 0 {
