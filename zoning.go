@@ -226,6 +226,9 @@ func zoneBasicReason(w *World, a *Analysis, i, target int) string {
 		if w.Tax > 18 {
 			return "Residential tax above 18% deters development."
 		}
+		if a.FoodSupply != nil && !a.FoodSupply.reachable(w, a, i) {
+			return "No road route to available food. Connect a supplied farm or border reserve."
+		}
 		if w.Food < math.Max(1, float64(a.Population)*.12) {
 			return "Food supply is too low for new housing."
 		}

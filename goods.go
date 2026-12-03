@@ -176,6 +176,7 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // Reuse Dijkstra scratch across deliveries. Every building frontage is seeded,
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
+	food                              bool
 	sparse                            bool
 	touched, targetCells, originCells []int
 	car                               bool
@@ -801,6 +802,10 @@ func validateGoodsReport(w *World, r *GoodsReport) error {
 // Reverse multi-source search stops at the cheapest reachable inventory site.
 // This avoids both distant FIFO sourcing and all-pairs origin/destination paths.
 func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin int) (int, []int, float64) {
+	stocks := r.w.GoodsStocks
+	if r.food {
+		stocks = r.w.FoodStocks
+	}
 	ends := r.frontage(to)
 	if len(ends) == 0 {
 		return -1, nil, 0
@@ -808,10 +813,10 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	r.ensureLabels(a)
 	factoryOnly := purpose == "port export" || purpose == "air export"
 	var stockPtr *GoodsStock
-	if len(r.w.GoodsStocks) > 0 {
-		stockPtr = &r.w.GoodsStocks[0]
+	if len(stocks) > 0 {
+		stockPtr = &stocks[0]
 	}
-	if !r.originsValid || r.originsFactoryOnly != factoryOnly || r.originsOnly != onlyOrigin || r.originsStockLen != len(r.w.GoodsStocks) || r.originsStockPtr != stockPtr || r.originsAnalysis != a {
+	if !r.originsValid || r.originsFactoryOnly != factoryOnly || r.originsOnly != onlyOrigin || r.originsStockLen != len(stocks) || r.originsStockPtr != stockPtr || r.originsAnalysis != a {
 		if r.sparse {
 			clear(r.sparseOrigins)
 		} else {
@@ -821,7 +826,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			r.originCells = r.originCells[:0]
 		}
 		clear(r.compHasOrigin)
-		for j, lot := range r.w.GoodsStocks {
+		for j, lot := range stocks {
 			if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
 				continue
 			}
@@ -858,7 +863,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 		r.originsValid = true
 		r.originsFactoryOnly = factoryOnly
 		r.originsOnly = onlyOrigin
-		r.originsStockLen = len(r.w.GoodsStocks)
+		r.originsStockLen = len(stocks)
 		r.originsStockPtr = stockPtr
 		r.originsAnalysis = a
 	}
@@ -893,7 +898,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 		}
 		if origin >= 0 {
 			// Guard against any external stock mutation without invalidateOrigins.
-			if origin < len(r.w.GoodsStocks) && r.w.GoodsStocks[origin].Amount > 1e-7 {
+			if origin < len(stocks) && stocks[origin].Amount > 1e-7 {
 				path := []int{cur.node}
 				for r.prevOf(path[len(path)-1]) != path[len(path)-1] {
 					path = append(path, r.prevOf(path[len(path)-1]))

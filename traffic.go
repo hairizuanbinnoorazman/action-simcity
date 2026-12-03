@@ -153,7 +153,7 @@ func trafficDelay(w *World, i int, mode string) float64 {
 	}
 	return math.Min(30, delay)
 }
-func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *TrafficReport {
+func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport, foods ...*FoodReport) *TrafficReport {
 	s := trafficState(w)
 	r := &TrafficReport{Cells: map[int]TrafficCell{}}
 	for i, q := range s.Queues {
@@ -182,6 +182,15 @@ func StepTraffic(w *World, transport *TransportReport, goods *GoodsReport) *Traf
 			cell := r.Cells[i]
 			cell.Arrived.Public += n
 			r.Cells[i] = cell
+		}
+	}
+	for _, food := range foods {
+		if food != nil {
+			for i, n := range food.RoadPasses {
+				cell := r.Cells[i]
+				cell.Arrived.Freight += n
+				r.Cells[i] = cell
+			}
 		}
 	}
 	if goods != nil {

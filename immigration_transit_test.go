@@ -119,6 +119,7 @@ func TestImmigrationTransfersReserveEveryService(t *testing.T) {
 	}
 	put(t, w, 90, 63, "factory")
 	put(t, w, 92, 63, "home")
+	put(t, w, 94, 63, "farm") // Passenger rail is not a food freight link.
 	for x := 20; x <= 50; x++ {
 		put(t, w, x, 66, "metro")
 	}

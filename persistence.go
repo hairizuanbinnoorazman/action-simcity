@@ -282,6 +282,9 @@ func ValidateWorld(w *World) error {
 	if err := validateGoodsImports(w); err != nil {
 		return err
 	}
+	if err := validateFood(w); err != nil {
+		return err
+	}
 	if err := validateGoodsStocks(w); err != nil {
 		return err
 	}

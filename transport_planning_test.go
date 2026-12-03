@@ -16,6 +16,7 @@ func TestMonthlyCommutersFollowArrivalAndFoodPopulationChanges(t *testing.T) {
 			}
 			if scenario == "food shortage" {
 				w.Food = 1
+				w.FoodStocks = nil
 				if r := Build(w, 58, 63, "bulldoze"); !r.OK {
 					t.Fatal(r.Reason)
 				}

@@ -73,6 +73,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		switch t.Building {
 		case "farm":
 			foodProduction += 24
+			addFoodStock(w, i, "farm", 24)
 		case "factory":
 			f := a.Factories[i]
 			produced := f.Next
@@ -91,6 +92,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		}
 	})
 	w.Food += foodProduction
+	foodSupply := AnalyzeFoodSupply(w, a)
 	w.Goods += goodsProduction
 	if timings != nil {
 		mark = time.Now()
@@ -129,7 +131,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			}
 			inRiot := w.UnrestStage == "riot"
 			inStrikeTile := w.UnrestStage == "strike" && w.Last.Labor != nil && w.Last.Labor.ActiveEvent != nil && w.Last.Labor.ActiveEvent.Location == i
-			if st.Active && !severePoll && !inRiot && !inStrikeTile && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
+			if st.Active && foodSupply.reachable(w, a, i) && !severePoll && !inRiot && !inStrikeTile && w.Food >= math.Max(1, float64(projected+1)*.12) && t.Pop < support && t.Pop < capacity && w.Tax <= 18 {
 				growth := minInt(4, minInt(capacity-t.Pop, minInt(support-t.Pop, maxInt(0, int(math.Floor(w.Food/.12))-projected))))
 				wanted[i] = growth
 			} else if !st.Active || severePoll || inRiot || w.Food < 1 || w.Tax > 18 || t.Pop > support {
@@ -160,18 +162,22 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		timings.Immigration = time.Since(mark)
 	}
 	population := Population(w)
-	foodNeed := float64(population) * .12
-	served := math.Min(w.Food, foodNeed)
-	w.Food -= served
-	foodShortage := served < foodNeed
+	food := distributeFood(w, a)
+	served := food.Delivered + food.UnlocatedUsed
+	foodShortage := food.Unmet > 1e-7
 	if foodShortage {
-		w.ForEachActiveTile(func(i int, t *Tile) {
-			if t.Pop > 0 {
+		for i, h := range food.Homes {
+			if h.Delivered+1e-7 < h.Need {
+				t := w.MutTile(i)
 				old := t.Pop
-				t.Pop = maxInt(0, t.Pop-2)
+				already := 0
+				if h := movement.Homes[i]; h != nil {
+					already = h.Departed
+				}
+				t.Pop = maxInt(0, t.Pop-maxInt(0, 2-already))
 				RecordDeparture(movement, i, old-t.Pop, "Food shortage")
 			}
-		})
+		}
 		population = Population(w)
 	}
 	if timings != nil {
@@ -222,6 +228,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	civic := StepCivics(w, a, transport, w.Month+1)
 	for _, event := range civic.Incidents {
 		if event.Outcome == "destroyed" {
+			food.Lost += discardFoodStock(w, event.I)
 			RecordDisplacement(movement, event.I, firePopulation[event.I])
 		}
 	}
@@ -288,8 +295,9 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		timings.CivicsEnvSectors = time.Since(mark)
 		mark = time.Now()
 	}
-	traffic := StepTraffic(w, transport, goods)
+	traffic := StepTraffic(w, transport, goods, food)
 	w.Last = Last{
+		FoodLogistics:    food,
 		Immigration:      immigration,
 		Traffic:          traffic,
 		Goods:            goods,
@@ -372,7 +380,7 @@ func Redirect(w *World, a *Analysis, to, resource string, amount float64) Result
 		return failure(fmt.Sprintf("Transport costs $%.0f. Insufficient funds.", cost))
 	}
 	if resource == "food" {
-		w.Food -= amount
+		consumeFood(w, amount)
 	} else {
 		consumeGoods(w, amount)
 	}

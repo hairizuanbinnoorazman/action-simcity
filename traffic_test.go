@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -208,7 +209,11 @@ func TestTrafficRealFreightOnly(t *testing.T) {
 	w := starter(t)
 	w.GoodsStocks = nil
 	Step(w)
-	if w.Last.Goods.UnlocatedUsed == 0 || w.Last.Traffic.Arrived.Freight != 0 {
+	foodPasses := 0.0
+	for _, n := range w.Last.FoodLogistics.RoadPasses {
+		foodPasses += n
+	}
+	if w.Last.Goods.UnlocatedUsed == 0 || len(w.Last.Goods.RoadPasses) != 0 || math.Abs(w.Last.Traffic.Arrived.Freight-foodPasses) > 1e-7 {
 		t.Fatal("anonymous legacy goods invented trucks")
 	}
 	w.Goods = 0
@@ -218,7 +223,7 @@ func TestTrafficRealFreightOnly(t *testing.T) {
 		t.Fatal("factory did not supply actual goods")
 	}
 	for i, n := range w.Last.Goods.RoadPasses {
-		closeNumber(t, w.Last.Traffic.Cells[i].Arrived.Freight, n)
+		closeNumber(t, w.Last.Traffic.Cells[i].Arrived.Freight, n+w.Last.FoodLogistics.RoadPasses[i])
 	}
 	if err := ValidateWorld(w); err != nil {
 		t.Fatal(err)

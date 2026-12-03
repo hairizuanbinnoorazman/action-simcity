@@ -86,6 +86,7 @@ type History struct {
 	Tourists   int     `json:"tourists,omitempty"`
 }
 type Last struct {
+	FoodLogistics    *FoodReport        `json:"foodLogistics,omitempty"`
 	Immigration      *ImmigrationReport `json:"immigration,omitempty"`
 	Traffic          *TrafficReport     `json:"traffic,omitempty"`
 	Zones            *ZoneReport        `json:"zones,omitempty"`
@@ -111,18 +112,19 @@ type Last struct {
 	Space            *SpaceReport       `json:"space,omitempty"`
 }
 type World struct {
-	Immigration          *ImmigrationState     `json:"immigration,omitempty"`
-	Traffic              *TrafficState         `json:"traffic,omitempty"`
-	ZoneCursor           int                   `json:"zoneCursor,omitempty"`
-	GoodsImports         []GoodsImport         `json:"goodsImports,omitempty"`
-	NextGoodsImportID    int                   `json:"nextGoodsImportId,omitempty"`
-	GoodsStocks          []GoodsStock          `json:"goodsStocks,omitempty"`
-	Freight              *FreightState         `json:"freight,omitempty"`
-	Version              int                   `json:"version"`
-	UtilityVersion       int                   `json:"utilityVersion"`
-	Size                 int                   `json:"size"`
-	Tiles                []Tile                `json:"tiles,omitempty"`
-	SparseTiles          map[int]Tile          `json:"sparseTiles,omitempty"`
+	FoodStocks           []GoodsStock      `json:"foodStocks,omitempty"`
+	Immigration          *ImmigrationState `json:"immigration,omitempty"`
+	Traffic              *TrafficState     `json:"traffic,omitempty"`
+	ZoneCursor           int               `json:"zoneCursor,omitempty"`
+	GoodsImports         []GoodsImport     `json:"goodsImports,omitempty"`
+	NextGoodsImportID    int               `json:"nextGoodsImportId,omitempty"`
+	GoodsStocks          []GoodsStock      `json:"goodsStocks,omitempty"`
+	Freight              *FreightState     `json:"freight,omitempty"`
+	Version              int               `json:"version"`
+	UtilityVersion       int               `json:"utilityVersion"`
+	Size                 int               `json:"size"`
+	Tiles                []Tile            `json:"tiles,omitempty"`
+	SparseTiles          map[int]Tile      `json:"sparseTiles,omitempty"`
 	chunks               map[int]*TileChunk
 	chunkRows            []chunkRow
 	chunkRowsDirty       bool
@@ -294,6 +296,7 @@ func newWorld(size int) *World {
 		BundleRoad(t)
 	}
 	addGoodsStock(w, (size/2)*size, "border", w.Goods)
+	addFoodStock(w, (size/2)*size, "border", w.Food)
 	return w
 }
 func (w *World) Clone() *World {
@@ -320,6 +323,7 @@ func (w *World) Clone() *World {
 		c.Traffic = &s
 	}
 	c.GoodsStocks = append([]GoodsStock{}, w.GoodsStocks...)
+	c.FoodStocks = append([]GoodsStock{}, w.FoodStocks...)
 	c.GoodsImports = append([]GoodsImport{}, w.GoodsImports...)
 	if w.Freight != nil {
 		f := *w.Freight
@@ -484,6 +488,7 @@ func Build(w *World, x, y int, kind string, density ...int) Result {
 				removeFreightTerminal(w, anchor)
 			}
 			detachGoodsStock(w, anchor)
+			discardFoodStock(w, anchor)
 			w.Population = maxInt(0, w.Population-at.Pop)
 			at.Building = ""
 			at.Level = 0
@@ -758,6 +763,7 @@ type Status struct {
 	UtilityService
 }
 type Analysis struct {
+	FoodSupply        *FoodSupply            `json:"foodSupply,omitempty"`
 	Factories         map[int]FactoryStorage `json:"factories,omitempty"`
 	PassengerGateways []PassengerGateway     `json:"passengerGateways"`
 	Traffic           *TrafficAnalysis       `json:"traffic,omitempty"`
@@ -1223,6 +1229,7 @@ func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) 
 	a.Transfer = TransferPreview{reserve, maxInt(0, int(math.Floor(w.Food))-reserve), maxInt(0, int(math.Floor(w.Goods))), 2}
 
 	a.Factories = AnalyzeFactories(w, a)
+	a.FoodSupply = AnalyzeFoodSupply(w, a)
 	if len(a.Status) >= 256 {
 		// Overlap independent read-only post-utility analyses across cores.
 		w.ensureChunkRows()

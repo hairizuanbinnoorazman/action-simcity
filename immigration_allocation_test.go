@@ -175,6 +175,7 @@ func TestImmigrationAirArrivalsShareRunwaySlots(t *testing.T) {
 
 func TestImmigrationQueuesSurviveEngineRestartWithoutDuplicateArrivals(t *testing.T) {
 	w := passengerPortCity(t)
+	put(t, w, 26, 63, "farm") // Local food remains supplied after cutting border-road reserves.
 	w.Tiles[64*Size].Road = ""
 	wanted := map[int]int{}
 	for x := 21; x <= 25; x++ {
@@ -230,6 +231,7 @@ func TestImmigrationQueuesSurviveEngineRestartWithoutDuplicateArrivals(t *testin
 func TestImmigrationUnreachableOffersDoNotConsumeFoodAdmissionBudget(t *testing.T) {
 	w := gatewayRoadWorld()
 	w.Food = 1
+	w.FoodStocks = nil
 	for _, y := range []int{10, 20} {
 		start := 10
 		if y == 20 {

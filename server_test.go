@@ -150,6 +150,7 @@ func TestConcurrentDispatchCannotOverspendStock(t *testing.T) {
 	defer e.Close()
 	w := starter(t)
 	w.Food = 25
+	w.FoodStocks = nil
 	raw, _ := json.Marshal(w)
 	if !doCommand(t, e, Command{Type: "import", Data: raw}).OK {
 		t.Fatal("import failed")
