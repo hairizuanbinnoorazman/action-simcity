@@ -164,3 +164,45 @@ func TestWorldNeighbourSearchDoesNotAllocatePerCell(t *testing.T) {
 		t.Fatal("neighbour search did no work")
 	}
 }
+
+func Test512MapCommandsAndStepWithAnalysisParity(t *testing.T) {
+	dir := t.TempDir()
+	e := newEngineTest(t, dir)
+	defer e.Close()
+	if !doCommand(t, e, Command{Type: "reset", MapSize: 512}).OK {
+		t.Fatal("512 map reset failed")
+	}
+	s := stateOf(t, e)
+	if s.World.Size != 512 || len(s.World.Tiles) != 512*512 {
+		t.Fatalf("expected 512x512 world, got %d (%d tiles)", s.World.Size, len(s.World.Tiles))
+	}
+	if !doCommand(t, e, Command{Type: "build", Placements: []Placement{{500, 500, "road"}}}).OK {
+		t.Fatal("512 deep corner build failed")
+	}
+	r := httptest.NewRecorder()
+	e.Handler().ServeHTTP(r, httptest.NewRequest("GET", "/api/export", nil))
+	if r.Code != 200 {
+		t.Fatalf("lazy export returned HTTP %d", r.Code)
+	}
+	exported, err := LoadWorld(r.Body.Bytes())
+	if err != nil || exported.Size != 512 || exported.Tiles[500*512+500].Road != "road" {
+		t.Fatalf("lazy export invalid: err=%v", err)
+	}
+	// Verify StepWithAnalysis matches Step identically across multiple months
+	// including a dense polluted city (homeMax + soilDep reuse).
+	w1 := DenseWorld()
+	w2 := w1.Clone()
+	a2 := Analyze(w2)
+	for m := 0; m < 4; m++ {
+		Step(w1)
+		a2 = StepWithAnalysis(w2, a2)
+	}
+	if w1.Population != w2.Population || !reflect.DeepEqual(w1.Tiles, w2.Tiles) {
+		t.Fatalf("StepWithAnalysis tiles/pop diverged: %d vs %d", w1.Population, w2.Population)
+	}
+	closeNumber(t, w1.Money, w2.Money)
+	closeNumber(t, w1.Food, w2.Food)
+	closeNumber(t, w1.Goods, w2.Goods)
+	closeNumber(t, w1.Last.Utilities.Power.Delivered, w2.Last.Utilities.Power.Delivered)
+	closeNumber(t, w1.Last.Utilities.Water.Delivered, w2.Last.Utilities.Water.Delivered)
+}

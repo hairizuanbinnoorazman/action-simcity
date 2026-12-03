@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -36,10 +37,21 @@ type Snapshot struct {
 	Runtime  Runtime   `json:"runtime"`
 }
 type published struct {
-	json, gzip, world []byte
-	worldObj          *World
-	analysisObj       *Analysis
-	revision          uint64
+	json, gzip  []byte
+	worldOnce   sync.Once
+	world       []byte
+	worldObj    *World
+	analysisObj *Analysis
+	revision    uint64
+	paused      bool
+	speed       int
+}
+
+func (p *published) exportWorld() []byte {
+	p.worldOnce.Do(func() {
+		p.world, _ = json.Marshal(p.worldObj)
+	})
+	return p.world
 }
 type Placement struct {
 	X    int    `json:"x"`
@@ -107,10 +119,11 @@ type Engine struct {
 	receipts   map[string]Receipt
 	order      []Receipt
 	lastTick   time.Time
+	metrics    *engineMetrics
 }
 
 func NewEngine(dir string) (*Engine, error) {
-	e := &Engine{requests: make(chan request, 128), stop: make(chan struct{}), done: make(chan struct{}), dir: dir, world: NewWorld(), runtime: Runtime{Paused: true, Speed: 1, Revision: 1, Backend: "go"}, receipts: map[string]Receipt{}, order: []Receipt{}, lastTick: time.Now()}
+	e := &Engine{requests: make(chan request, 128), stop: make(chan struct{}), done: make(chan struct{}), dir: dir, world: NewWorld(), runtime: Runtime{Paused: true, Speed: 1, Revision: 1, Backend: "go"}, receipts: map[string]Receipt{}, order: []Receipt{}, lastTick: time.Now(), metrics: newEngineMetrics()}
 	var seed [16]byte
 	if _, err := rand.Read(seed[:]); err != nil {
 		return nil, err
@@ -176,18 +189,20 @@ func (e *Engine) persist(w *World, r Runtime, receipts []Receipt) error {
 	if e.dir == "" {
 		return nil
 	}
+	started := time.Now()
 	data, err := json.Marshal(liveDisk{w, r, receipts})
 	if err != nil {
 		return err
 	}
-	return atomicWrite(filepath.Join(e.dir, "live.json"), data)
+	err = atomicWrite(filepath.Join(e.dir, "live.json"), data)
+	if err == nil {
+		e.metrics.recordPersist(time.Since(started))
+	}
+	return err
 }
 func (e *Engine) publish() error {
+	started := time.Now()
 	raw, err := json.Marshal(Snapshot{e.world, e.analysis, e.runtime})
-	if err != nil {
-		return err
-	}
-	world, err := json.Marshal(e.world)
 	if err != nil {
 		return err
 	}
@@ -199,7 +214,9 @@ func (e *Engine) publish() error {
 	if err = z.Close(); err != nil {
 		return err
 	}
-	e.view.Store(&published{json: raw, gzip: compressed.Bytes(), world: world, worldObj: e.world, analysisObj: e.analysis, revision: e.runtime.Revision})
+	gz := compressed.Bytes()
+	e.view.Store(&published{json: raw, gzip: gz, worldObj: e.world, analysisObj: e.analysis, revision: e.runtime.Revision, paused: e.runtime.Paused, speed: e.runtime.Speed})
+	e.metrics.recordPublish(time.Since(started), len(raw), len(gz))
 	return nil
 }
 func (e *Engine) loop() {
@@ -223,7 +240,9 @@ func (e *Engine) loop() {
 func (e *Engine) tick() {
 	next := e.world.Clone()
 	started := time.Now()
-	analysis := Step(next)
+	var st stepTimings
+	analysis := stepWithTimings(next, e.analysis, &st)
+	elapsed := time.Since(started)
 	runtime := e.runtime
 	if err := ValidateWorld(next); err != nil {
 		e.runtime.Paused = true
@@ -233,7 +252,7 @@ func (e *Engine) tick() {
 		return
 	}
 	runtime.Revision++
-	runtime.TickMS = float64(time.Since(started).Microseconds()) / 1000
+	runtime.TickMS = float64(elapsed.Microseconds()) / 1000
 	runtime.Error = ""
 	if err := e.persist(next, runtime, e.order); err != nil {
 		e.runtime.Paused = true
@@ -243,10 +262,13 @@ func (e *Engine) tick() {
 		return
 	}
 	e.world, e.analysis, e.runtime = next, analysis, runtime
+	e.metrics.recordTick(elapsed, st)
 	_ = e.publish()
 }
 func (e *Engine) execute(cmd Command) commandReply {
+	cmdStart := time.Now()
 	reply := func(r Result, status int) commandReply {
+		e.metrics.recordCommand(cmd.Type, r.OK, time.Since(cmdStart))
 		return commandReply{r, json.RawMessage(e.view.Load().json), status}
 	}
 	if len(cmd.RequestID) < 1 || len(cmd.RequestID) > 128 {
@@ -325,8 +347,11 @@ func (e *Engine) execute(cmd Command) commandReply {
 		}
 	case "step":
 		started := time.Now()
-		analysis = Step(next)
-		runtime.TickMS = float64(time.Since(started).Microseconds()) / 1000
+		var st stepTimings
+		analysis = stepWithTimings(next, e.analysis, &st)
+		elapsed := time.Since(started)
+		runtime.TickMS = float64(elapsed.Microseconds()) / 1000
+		e.metrics.recordTick(elapsed, st)
 		result = success("Month advanced by the Go server.")
 		stepped = true
 	case "line-order":
@@ -459,7 +484,7 @@ func (e *Engine) execute(cmd Command) commandReply {
 			size = DefaultMapSize
 		}
 		if !supportedMapSize(size) {
-			result = failure("Choose a supported map size (128 or 256).")
+			result = failure("Choose a supported map size (128, 256 or 512).")
 			break
 		}
 		next = newWorld(size)
@@ -473,7 +498,9 @@ func (e *Engine) execute(cmd Command) commandReply {
 		return reply(failure("Update failed validation; the previous city is unchanged."), 500)
 	}
 	if analysis == nil {
-		analysis = Analyze(next)
+		var at analyzeTimings
+		analysis = analyzeInternalTimed(next, true, &at)
+		e.metrics.recordAnalyze(at)
 	}
 	runtime.Revision++
 	runtime.Error = ""
@@ -564,7 +591,7 @@ func (e *Engine) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", `attachment; filename="civic-frontier.json"`)
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(e.view.Load().world)
+		_, _ = w.Write(e.view.Load().exportWorld())
 	})
 	mux.HandleFunc("POST /api/command", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -580,7 +607,7 @@ func (e *Engine) Handler() http.Handler {
 				return
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 12<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		var cmd Command
@@ -598,12 +625,25 @@ func (e *Engine) Handler() http.Handler {
 			http.Error(w, "Simulation request interrupted", 503)
 			return
 		}
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(reply.Status)
+			gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			_ = json.NewEncoder(gz).Encode(reply)
+			_ = gz.Close()
+			return
+		}
 		w.WriteHeader(reply.Status)
 		_ = json.NewEncoder(w).Encode(reply)
 	})
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "simulation": "go", "storage": "server", "instance": e.instance})
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		e.writePrometheusMetrics(w)
 	})
 	mux.HandleFunc("GET /api/terrain-preview", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

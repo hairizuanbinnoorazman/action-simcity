@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"sync"
 )
 
 type modeSpec struct {
@@ -448,6 +449,7 @@ type routeNetwork struct {
 	walkCosts, bikeCosts, carCosts, waits []float64
 	employers                             []employerEntrance
 	edges                                 map[int][]routeEdge
+	edgeSlice                             [][]routeEdge
 	baseNodes, transitNodes               int
 }
 
@@ -455,6 +457,10 @@ type routeNetwork struct {
 // Employer eligibility is reapplied on each search; seat quotas stay in PlanTransport.
 func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 	network := &routeNetwork{size: w.Size, tileCount: w.CellCount(), vehicleLinks: make([]uint8, w.CellCount()), localLinks: make([]uint8, w.CellCount()), walkCosts: make([]float64, w.CellCount()), bikeCosts: make([]float64, w.CellCount()), carCosts: make([]float64, w.CellCount()), waits: make([]float64, w.CellCount())}
+	seenFront := make([]int32, w.CellCount())
+	for i := range seenFront {
+		seenFront[i] = -1
+	}
 	for i, t := range w.Tiles {
 		network.walkCosts[i] = 2
 		network.bikeCosts[i] = 1.6
@@ -487,8 +493,17 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 		}
 		st := a.Status[i]
 		if st != nil && st.Active && BuildingJobs(w, t) > 0 {
+			comp := int32(st.Component)
 			for _, f := range BuildingAdjacent(w, i) {
 				if Front(w.Tiles[f].Road) {
+					// A frontage road tile belongs to one road component; deduplicating
+					// repeated (front, component) pairs preserves exact seed order.
+					if seenFront[f] == comp {
+						continue
+					}
+					if seenFront[f] < 0 {
+						seenFront[f] = comp
+					}
 					network.employers = append(network.employers, employerEntrance{f, st.Component})
 				}
 			}
@@ -547,6 +562,12 @@ func newRouteNetwork(w *World, a *Analysis) *routeNetwork {
 
 	network.edges = edges
 	network.transitNodes = nextNode
+	if len(edges) > 0 {
+		network.edgeSlice = make([][]routeEdge, nextNode)
+		for k, v := range edges {
+			network.edgeSlice[k] = v
+		}
+	}
 	return network
 }
 func makeRouteTree(w *World, a *Analysis, mode string, openJobs []int) routeTree {
@@ -556,11 +577,11 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 	nextNode := network.baseNodes
 	links, steps := network.localLinks, network.walkCosts
 	seedCost := 1.0
-	var edges map[int][]routeEdge
+	var edgeSlice [][]routeEdge
 	switch mode {
 	case "walk":
 		nextNode = network.transitNodes
-		edges = network.edges
+		edgeSlice = network.edgeSlice
 	case "bike":
 		steps = network.bikeCosts
 		seedCost = 2
@@ -569,20 +590,28 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 		steps = network.carCosts
 		seedCost = 6
 	}
+	hasEdges := len(edgeSlice) > 0
 	tree.tileCount = network.tileCount
 	tree.mode = mode
 	tree.nodeStride = 0
 	tree.distance = resizeBuffer(tree.distance, nextNode)
 	tree.parent = resizeBuffer(tree.parent, nextNode)
 	tree.destination = resizeBuffer(tree.destination, nextNode)
-	tree.rides = resizeBuffer(tree.rides, nextNode)
-	tree.boarding = resizeBuffer(tree.boarding, nextNode)
-	for i := range tree.distance {
-		tree.distance[i] = math.Inf(1)
-		tree.parent[i] = -1
-		tree.destination[i] = -1
-		tree.rides[i] = nil
-		tree.boarding[i] = ""
+	dist, parent, dest := tree.distance, tree.parent, tree.destination
+	inf := math.Inf(1)
+	for i := range dist {
+		dist[i] = inf
+		parent[i] = -1
+		dest[i] = -1
+	}
+	if hasEdges {
+		tree.rides = resizeBuffer(tree.rides, nextNode)
+		tree.boarding = resizeBuffer(tree.boarding, nextNode)
+		clear(tree.rides)
+		clear(tree.boarding)
+	} else {
+		tree.rides = nil
+		tree.boarding = nil
 	}
 	h := tree.queue[:0]
 	for _, entrance := range network.employers {
@@ -590,67 +619,140 @@ func makeRouteTreeInNetwork(network *routeNetwork, mode string, openJobs []int, 
 			continue
 		}
 		f := entrance.front
-		if seedCost < tree.distance[f] {
-			tree.distance[f] = seedCost
-			tree.destination[f] = entrance.component
+		if seedCost < dist[f] {
+			dist[f] = seedCost
+			dest[f] = entrance.component
 			h.push(heapEntry{seedCost, f})
 		}
 	}
-	for h.Len() > 0 {
-		entry := h.pop()
-		i, cost := entry.node, entry.cost
-		if cost != tree.distance[i] {
-			continue
-		}
-		relax := func(e routeEdge) {
-			value := cost + e.cost
-			if value < tree.distance[e.to] {
-				tree.distance[e.to] = value
-				tree.parent[e.to] = i
-				tree.destination[e.to] = tree.destination[i]
-				tree.rides[e.to] = e.ride
-				tree.boarding[e.to] = e.boarding
-				h.push(heapEntry{value, e.to})
+	tileCount := network.tileCount
+	waits := network.waits
+	deltas := [4]int{-1, 1, -network.size, network.size}
+	if !hasEdges {
+		for h.Len() > 0 {
+			entry := h.pop()
+			i, cost := entry.node, entry.cost
+			if cost != dist[i] {
+				continue
 			}
-		}
-		if i < network.tileCount {
-			for d, delta := range [4]int{-1, 1, -network.size, network.size} {
-				if links[i]&(1<<d) == 0 {
+			mask := links[i]
+			if mask == 0 {
+				continue
+			}
+			base := steps[i] + waits[i]
+			di := dest[i]
+			for d := 0; d < 4; d++ {
+				if mask&(1<<d) == 0 {
 					continue
 				}
-				j := i + delta
-				relax(routeEdge{to: j, cost: (steps[i] + steps[j] + network.waits[i] + network.waits[j]) / 2})
+				j := i + deltas[d]
+				value := cost + (base+steps[j]+waits[j])*0.5
+				if value < dist[j] {
+					dist[j] = value
+					parent[j] = i
+					dest[j] = di
+					h.push(heapEntry{value, j})
+				}
 			}
 		}
-		for _, e := range edges[i] {
-			relax(e)
+	} else {
+		rides, boarding := tree.rides, tree.boarding
+		for h.Len() > 0 {
+			entry := h.pop()
+			i, cost := entry.node, entry.cost
+			if cost != dist[i] {
+				continue
+			}
+			di := dest[i]
+			if i < tileCount {
+				if mask := links[i]; mask != 0 {
+					base := steps[i] + waits[i]
+					for d := 0; d < 4; d++ {
+						if mask&(1<<d) == 0 {
+							continue
+						}
+						j := i + deltas[d]
+						value := cost + (base+steps[j]+waits[j])*0.5
+						if value < dist[j] {
+							dist[j] = value
+							parent[j] = i
+							dest[j] = di
+							rides[j] = nil
+							boarding[j] = ""
+							h.push(heapEntry{value, j})
+						}
+					}
+				}
+			}
+			for _, e := range edgeSlice[i] {
+				value := cost + e.cost
+				if value < dist[e.to] {
+					dist[e.to] = value
+					parent[e.to] = i
+					dest[e.to] = di
+					rides[e.to] = e.ride
+					boarding[e.to] = e.boarding
+					h.push(heapEntry{value, e.to})
+				}
+			}
 		}
 	}
 	tree.queue = h
 	return tree
 }
 func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
-	path := []int{}
-	lines, boardings := []string{}, []string{}
-	seen := map[string]bool{}
+	return traceJourneyInto(tree, front, true, nil)
+}
+func traceJourneyInto(tree *routeTree, front int, needPath bool, pathBuf []int) ([]int, []string, []string) {
+	hasTransit := len(tree.rides) > 0 || len(tree.boarding) > 0
+	if !hasTransit {
+		if !needPath {
+			return nil, nil, nil
+		}
+		path := pathBuf[:0]
+		cursor := front
+		stride, tileCount := tree.nodeStride, tree.tileCount
+		parent := tree.parent
+		for limit := len(parent); cursor >= 0 && limit > 0; limit-- {
+			physical := cursor
+			if stride > 0 {
+				physical = cursor % stride
+			}
+			if physical < tileCount {
+				path = append(path, physical)
+			}
+			cursor = parent[cursor]
+		}
+		return path, nil, nil
+	}
+	path := pathBuf[:0]
+	var lines, boardings []string
+	var seen map[string]bool
 	cursor := front
 	for limit := len(tree.parent); cursor >= 0 && limit > 0; limit-- {
 		physical := cursor
 		if tree.nodeStride > 0 {
 			physical = cursor % tree.nodeStride
 		}
-		if physical < tree.tileCount {
+		if needPath && physical < tree.tileCount {
 			path = append(path, physical)
 		}
-		if tree.boarding[cursor] != "" {
+		if len(tree.boarding) > 0 && tree.boarding[cursor] != "" {
 			boardings = append(boardings, tree.boarding[cursor])
 		}
-		if r := tree.rides[cursor]; r != nil {
-			if !seen[r.line] {
-				seen[r.line] = true
-				lines = append(lines, r.line)
+		if len(tree.rides) > 0 {
+			if r := tree.rides[cursor]; r != nil {
+				if seen == nil {
+					seen = map[string]bool{}
+				}
+				if !seen[r.line] {
+					seen[r.line] = true
+					lines = append(lines, r.line)
+				}
+				if needPath {
+					path = append(path, r.path...)
+				}
 			}
-			path = append(path, r.path...)
 		}
 		cursor = tree.parent[cursor]
 	}
@@ -659,11 +761,14 @@ func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
 
 // One monthly pass has fixed infrastructure, service settings and analysis.
 // Population and seat reservations may change; each allocation keeps its own
-// job/seat searches while sharing only this immutable infrastructure graph.
+// job/seat searches while sharing only this immutable infrastructure graph
+// and the initial full-job route trees.
 type transportWorkspace struct {
-	world    *World
-	analysis *Analysis
-	network  *routeNetwork
+	world           *World
+	analysis        *Analysis
+	network         *routeNetwork
+	initialTrees    [3]routeTree
+	hasInitialTrees bool
 }
 
 func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string]int) (*TransportReport, map[int]int) {
@@ -722,10 +827,22 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 		*workspace = transportWorkspace{world: w, analysis: a, network: newRouteNetwork(w, a)}
 	}
 	network := workspace.network
-	trees := []routeTree{{}, {}, {}}
-	buildTrees := func() {
-		for i, mode := range []string{"walk", "bike", "car"} {
-			trees[i] = makeRouteTreeInNetwork(network, mode, jobs, trees[i])
+	treeModes := [3]string{"walk", "bike", "car"}
+	buildTreeSet := func(dst *[3]routeTree) {
+		if network.tileCount >= 4096 {
+			var wg sync.WaitGroup
+			wg.Add(3)
+			for i := 0; i < 3; i++ {
+				go func(idx int) {
+					defer wg.Done()
+					dst[idx] = makeRouteTreeInNetwork(network, treeModes[idx], jobs, dst[idx])
+				}(i)
+			}
+			wg.Wait()
+		} else {
+			for i := 0; i < 3; i++ {
+				dst[i] = makeRouteTreeInNetwork(network, treeModes[i], jobs, dst[i])
+			}
 		}
 	}
 	hasRemainingJobs := func() bool {
@@ -736,7 +853,16 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 		}
 		return false
 	}
-	buildTrees()
+	if !workspace.hasInitialTrees {
+		buildTreeSet(&workspace.initialTrees)
+		workspace.hasInitialTrees = true
+	}
+	var rebuiltTrees [3]routeTree
+	trees := [3]*routeTree{&workspace.initialTrees[0], &workspace.initialTrees[1], &workspace.initialTrees[2]}
+	buildTrees := func() {
+		buildTreeSet(&rebuiltTrees)
+		trees = [3]*routeTree{&rebuiltTrees[0], &rebuiltTrees[1], &rebuiltTrees[2]}
+	}
 	sort.SliceStable(homes, func(i, j int) bool {
 		if w.Tiles[homes[i]].Pop == w.Tiles[homes[j]].Pop {
 			return homes[i] < homes[j]
@@ -749,6 +875,8 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 		front int
 		time  float64
 	}
+	var optBuf [12]option
+	var pathBuf []int
 	passes := 1
 	if growth {
 		passes = 2
@@ -767,24 +895,34 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 			r.Requested += workers
 			remaining, served := workers, 0
 			for attempt := 0; remaining > 0 && attempt < len(a.Groups)+1; attempt++ {
-				options := []option{}
+				options := optBuf[:0]
 				if st.Active {
-					for ti := range trees {
+					for ti := 0; ti < 3; ti++ {
+						dist := trees[ti].distance
 						for _, f := range w.Adjacent(i) {
-							if Front(w.Tiles[f].Road) && finite(trees[ti].distance[f]) {
-								options = append(options, option{ti, f, trees[ti].distance[f] + 1})
+							if Front(w.Tiles[f].Road) && finite(dist[f]) {
+								options = append(options, option{ti, f, dist[f] + 1})
 							}
 						}
 					}
 				}
-				sort.SliceStable(options, func(i, j int) bool { return options[i].time < options[j].time })
+				// Stable insertion sort on <=12 options avoids slice/reflect allocations.
+				for k := 1; k < len(options); k++ {
+					cur := options[k]
+					m := k - 1
+					for m >= 0 && cur.time < options[m].time {
+						options[m+1] = options[m]
+						m--
+					}
+					options[m+1] = cur
+				}
 				exhaustedHit := false
 				progress := false
 				for _, o := range options {
 					if remaining == 0 {
 						break
 					}
-					tree := &trees[o.tree]
+					tree := trees[o.tree]
 					dest := tree.destination[o.front]
 					if dest < 0 {
 						continue
@@ -793,18 +931,26 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 						exhaustedHit = true
 						continue
 					}
-					path, lines, boardings := traceJourney(tree, o.front)
-					usage := map[string]int{}
-					order := []string{}
-					for _, id := range boardings {
-						if usage[id] == 0 {
-							order = append(order, id)
-						}
-						usage[id]++
+					needPath := !growth && (tree.mode == "car" || len(r.Journeys) < 120)
+					path, lines, boardings := traceJourneyInto(tree, o.front, needPath, pathBuf)
+					if needPath {
+						pathBuf = path
 					}
 					available := remaining
-					for _, id := range order {
-						available = minInt(available, slots[id]/(2*usage[id]))
+					var usage map[string]int
+					var order []string
+					if len(boardings) > 0 {
+						usage = make(map[string]int, len(boardings))
+						order = make([]string, 0, len(boardings))
+						for _, id := range boardings {
+							if usage[id] == 0 {
+								order = append(order, id)
+							}
+							usage[id]++
+						}
+						for _, id := range order {
+							available = minInt(available, slots[id]/(2*usage[id]))
+						}
 					}
 					count := minInt(remaining, minInt(jobs[dest], available))
 					if count == 0 {
@@ -849,10 +995,16 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 						}
 					}
 					if !growth && len(r.Journeys) < 120 {
-						if len(path) > 2048 {
-							path = path[:2048]
+						jp := path
+						if len(jp) > 2048 {
+							jp = jp[:2048]
 						}
-						r.Journeys = append(r.Journeys, Journey{i, count, mode, path, lines, minutes})
+						jpCopy := make([]int, len(jp))
+						copy(jpCopy, jp)
+						if lines == nil {
+							lines = []string{}
+						}
+						r.Journeys = append(r.Journeys, Journey{i, count, mode, jpCopy, lines, minutes})
 					}
 				}
 				if remaining > 0 && exhaustedHit && hasRemainingJobs() {

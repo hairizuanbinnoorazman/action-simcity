@@ -1,0 +1,167 @@
+{
+  "uid": "civic-frontier-perf",
+  "title": "Civic Frontier — Simulation & Runtime Performance",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "2s",
+  "time": { "from": "now-15m", "to": "now" },
+  "timezone": "browser",
+  "editable": true,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Map Size",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_world_map_size", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Simulated Month",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_world_month", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Population",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_city_population", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Last Tick (ms)",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_tick_last_ms", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 100 },
+              { "color": "red", "value": 500 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Snapshot Gzip Size",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_snapshot_gzip_bytes", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Go Live Heap",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "civic_runtime_heap_alloc_bytes", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tick Latency Over Time (Last, p50, p95)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_tick_last_ms", "legendFormat": "Last tick (ms)", "refId": "A" },
+        { "expr": "histogram_quantile(0.50, sum(rate(civic_tick_duration_seconds_bucket[1m])) by (le)) * 1000", "legendFormat": "p50 (1m, ms)", "refId": "B" },
+        { "expr": "histogram_quantile(0.95, sum(rate(civic_tick_duration_seconds_bucket[1m])) by (le)) * 1000", "legendFormat": "p95 (1m, ms)", "refId": "C" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10 }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Step Phase Breakdown (ms)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_step_phase_last_ms", "legendFormat": "{{phase}}", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "drawStyle": "line", "stacking": { "mode": "normal" }, "fillOpacity": 35 }
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Analyze Sub-Phases (ms)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_analyze_phase_last_ms", "legendFormat": "{{phase}}", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "drawStyle": "line", "stacking": { "mode": "normal" }, "fillOpacity": 35 }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Server Overhead — Publish & Persist (ms)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_server_publish_last_ms", "legendFormat": "publish (marshal + gzip)", "refId": "A" },
+        { "expr": "civic_server_persist_last_ms", "legendFormat": "persist (live.json fsync)", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "City Scale Over Time (Pop, Buildings, Traffic Backlog, Immigration)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_city_population", "legendFormat": "Population", "refId": "A" },
+        { "expr": "civic_city_active_buildings", "legendFormat": "Active buildings", "refId": "B" },
+        { "expr": "civic_city_traffic_backlog_units", "legendFormat": "Traffic backlog units", "refId": "C" },
+        { "expr": "civic_city_immigration_queue", "legendFormat": "Immigration queue", "refId": "D" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Go Memory & Allocation Rate",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "civic_runtime_heap_alloc_bytes", "legendFormat": "Live heap", "refId": "A" },
+        { "expr": "civic_runtime_heap_inuse_bytes", "legendFormat": "Heap in-use", "refId": "B" },
+        { "expr": "rate(civic_runtime_total_alloc_bytes[30s])", "legendFormat": "Alloc bytes/s", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    }
+  ]
+}

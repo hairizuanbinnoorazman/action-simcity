@@ -15,6 +15,27 @@ func BenchmarkDenseStep(b *testing.B) {
 
 func BenchmarkLargeDenseStep(b *testing.B) { benchmarkStepWorld(b, denseWorld(256), false) }
 
+func BenchmarkXL512DenseStep(b *testing.B) { benchmarkStepWorld(b, denseWorld(512), false) }
+
+// Live-engine ticks reuse the prior published Analysis via StepWithAnalysis.
+func BenchmarkLiveDense128Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWorld(128)) }
+func BenchmarkLiveDense256Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWorld(256)) }
+func BenchmarkLiveDense512Step(b *testing.B) { benchmarkLiveStepWorld(b, denseWorld(512)) }
+
+func benchmarkLiveStepWorld(b *testing.B, w *World) {
+	a := Analyze(w)
+	for i := 0; i < 3; i++ {
+		a = StepWithAnalysis(w, a)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		a = StepWithAnalysis(w, a)
+	}
+	b.StopTimer()
+	finishBenchmarkWorld(b, w, false)
+}
+
 func BenchmarkDenseTransitStep(b *testing.B) { benchmarkStepWorld(b, DenseTransitWorld(), true) }
 
 // First-update routing includes initial immigration bookings, which warm-up

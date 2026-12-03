@@ -3,10 +3,31 @@ package main
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
 func Step(w *World) *Analysis {
-	a := analyzeInternal(w, false)
+	return StepWithAnalysis(w, nil)
+}
+
+// StepWithAnalysis advances the world one month, optionally reusing an
+// immutable pre-step Analysis computed for the exact current World state.
+func StepWithAnalysis(w *World, pre *Analysis) *Analysis {
+	return stepWithTimings(w, pre, nil)
+}
+
+func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
+	var mark time.Time
+	a := pre
+	if a == nil {
+		if timings != nil {
+			mark = time.Now()
+		}
+		a = analyzeInternalTimed(w, false, nil)
+		if timings != nil {
+			timings.PreAnalyze = time.Since(mark)
+		}
+	}
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
@@ -59,8 +80,14 @@ func Step(w *World) *Analysis {
 	}
 	w.Food += foodProduction
 	w.Goods += goodsProduction
+	if timings != nil {
+		mark = time.Now()
+	}
 	transportWork := &transportWorkspace{}
 	_, growthAccess := planTransport(w, a, true, nil, transportWork)
+	if timings != nil {
+		timings.TransportGrowth = time.Since(mark)
+	}
 	wanted := map[int]int{}
 	projected := a.Population
 	for i := range w.Tiles {
@@ -109,11 +136,17 @@ func Step(w *World) *Analysis {
 			}
 		}
 	}
+	if timings != nil {
+		mark = time.Now()
+	}
 	var currentTransport *TransportReport
 	if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
 		currentTransport, _ = planTransport(w, a, false, nil, transportWork)
 	}
 	immigration := AllocateImmigration(w, a, wanted, movement, currentTransport)
+	if timings != nil {
+		timings.Immigration = time.Since(mark)
+	}
 	population := Population(w)
 	foodNeed := float64(population) * .12
 	served := math.Min(w.Food, foodNeed)
@@ -128,6 +161,9 @@ func Step(w *World) *Analysis {
 			}
 		}
 		population = Population(w)
+	}
+	if timings != nil {
+		mark = time.Now()
 	}
 	freight := AdvanceFreight(w, a, goods)
 	railSold := 0.0
@@ -146,6 +182,10 @@ func Step(w *World) *Analysis {
 	if freight != nil {
 		freight.RoadSales = roadSold
 	}
+	if timings != nil {
+		timings.GoodsFreight = time.Since(mark)
+		mark = time.Now()
+	}
 	var transport *TransportReport
 	// Cargo handling does not change population or the fixed analysis. Reuse the
 	// pre-arrival commuter allocation only if arrivals and food loss changed none
@@ -157,6 +197,10 @@ func Step(w *World) *Analysis {
 	}
 	transport.Fares += immigration.TransitFares
 	transport.ImmigrationPasses = immigration.RoadPasses
+	if timings != nil {
+		timings.TransportCommute = time.Since(mark)
+		mark = time.Now()
+	}
 	firePopulation := map[int]int{}
 	for i := range w.Tiles {
 		if w.Tiles[i].Fire > 0 {
@@ -228,6 +272,10 @@ func Step(w *World) *Analysis {
 	report := a.Utilities.Report
 	goods.router = nil
 	goods.shopSales = nil
+	if timings != nil {
+		timings.CivicsEnvSectors = time.Since(mark)
+		mark = time.Now()
+	}
 	traffic := StepTraffic(w, transport, goods)
 	w.Last = Last{
 		Immigration:      immigration,
@@ -266,6 +314,13 @@ func Step(w *World) *Analysis {
 	w.History = append(w.History, History{w.Month, population, w.Money, w.Food, w.Goods, w.Resentment, avgPoll, tourists})
 	if len(w.History) > 120 {
 		w.History = w.History[len(w.History)-120:]
+	}
+	if timings != nil {
+		timings.TrafficZones = time.Since(mark)
+		mark = time.Now()
+		res := analyzeInternalTimed(w, true, &timings.Analyze)
+		timings.PostAnalyze = time.Since(mark)
+		return res
 	}
 	return Analyze(w)
 }

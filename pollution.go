@@ -397,10 +397,10 @@ func AnalyzePollution(w *World, a *Analysis, includeTileMap bool) *PollutionAnal
 	if includeTileMap || hasZones {
 		out.Tiles = make(map[int]TileExposure, 512)
 	}
-	if !includeTileMap {
-		out.homeMax = make([]float32, w.CellCount())
-		out.soilDep = soilDep
-	}
+	// Always retain internal homeMax and soilDep so StepWithAnalysis can reuse
+	// a published full-snapshot Analysis without changing pollution outcomes.
+	out.homeMax = make([]float32, w.CellCount())
+	out.soilDep = soilDep
 
 	totalCarbon := 0.0
 	for _, v := range carbonSources {
@@ -569,8 +569,13 @@ func StepPollution(w *World, a *Analysis, currentTransport *TransportReport) *Po
 		}
 	}
 	rep := a.Pollution.Report
-	// Update car carbon using current month's transport report rather than stale last-month report.
+	// Clone Carbon.Sources before updating car carbon so a published Analysis stays immutable.
 	if currentTransport != nil {
+		sources := make(map[string]float64, len(rep.Carbon.Sources)+1)
+		for k, v := range rep.Carbon.Sources {
+			sources[k] = v
+		}
+		rep.Carbon.Sources = sources
 		prevCar := rep.Carbon.Sources["Car commutes"]
 		newCar := round1(float64(currentTransport.Car) * 0.45)
 		if newCar > 0 {

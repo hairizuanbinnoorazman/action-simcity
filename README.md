@@ -39,7 +39,7 @@ A Python static server is no longer sufficient: the browser requires the Go API.
 
 Go owns construction validation/costs, world state, utility flows/storage, commuting and transit operations, growth/jobs/budgets, class-weighted road congestion, schools/police/fire, education/research, incidents, resource deliveries, the clock and saves. A single owner goroutine serializes ticks and commands; HTTP readers receive immutable snapshots. The browser sends commands and renders server-provided data and visual interpolation. It does not run an authoritative copy of the simulation.
 
-Choose **128 × 128** or **256 × 256** beside **New**, then confirm New to create that city. Choosing a size alone changes nothing. The larger map offers four times the cells; coordinates, starting connection, camera, minimap, routing and saves follow the current world size. Existing cities remain their saved size. The manual checkpoint can restore a city of either size. Whole-world snapshots remain in use; this is not streamed-terrain or large-population performance acceptance.
+Choose **128 × 128**, **256 × 256** or **512 × 512** beside **New**, then confirm New to create that city. Choosing a size alone changes nothing. Larger maps scale coordinates, starting connection, camera, minimap, routing and saves to the current world size, and the browser switches rendering detail (**High / Medium / Low** zoom granularity) automatically for smooth zoomed-out overview panning. Existing cities remain their saved size. The manual checkpoint can restore a city of any supported size. Whole-world snapshots remain in use; this is not streamed-terrain or large-population performance acceptance.
 
 Multiple browser views share one city and clock. Closing tabs does not stop a running server city. Restart restores the saved city **paused**; server downtime is not fast-forwarded. This is a local single-owner/shared-city development backend, not a finished authenticated multiplayer platform.
 
@@ -53,7 +53,7 @@ Save/Load now operate on the server, and Export downloads server-owned JSON. Imp
 
 | Implemented | Current limits |
 | --- | --- |
-| Selectable 128×128 or 256×256 square-grid maps, river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | Larger option has 65,536 cells; streamed terrain, sustainable 100k population, latency/frame-rate targets and undo remain unproven or planned |
+| Selectable 128×128, 256×256 or 512×512 square-grid maps, zoom-level rendering granularity (High/Medium/Low LOD), river, minimap, elevation/slope grading, canals/ponds, woodland/plazas, multi-cell (2×2) footprints | Up to 262,144 cells; streamed terrain, sustainable 100k population, `<100 ms` large-map tick targets and undo remain unproven or planned |
 | Local roads, bike avenues, standalone walking/cycling paths and path bridges, dedicated Bus/BRT lanes, expressways with explicit ramps, automatic bridges and dry-land local-road rail crossings | Bidirectional abstract ramp connectors; monthly road-pressure queues and routing delays; lane-level physics, grade separation and collisions remain unfinished |
 | Rail, metro, LRT, street trams, Bus/BRT (with depot & priority lanes), urban river ferries; walk/bike/car/transit commutes, feeder transfers, fleets/fares, seats/headways and visible vehicles | Editable outbound stop order within automatic service groups; monthly cohorts, pooled destination jobs and representative animation; no signals, editable timetables or lane-level road vehicles |
 | Finite factory output stores, located factory/gateway goods, sourced road deliveries, paid delayed border/sea/air imports, rail reservations/travel/storage and track-cut recovery | Goods only; road deliveries complete within monthly cohorts, representative lorries, no physical road-cargo queues; monthly road pressure feeds back into routing |
@@ -121,7 +121,18 @@ For repeatable allocation profiling, use `go test -run '^$' -bench '^BenchmarkDe
 
 To profile only the measured months, run `CITY_BENCHMARK_TIMED_CPU=/tmp/civic-steady.cpu go test -run '^$' -bench '^BenchmarkDenseTransitStep$' -benchtime=10x -count=1`; inspect it with `go tool pprof -top /tmp/civic-steady.cpu`. Select one benchmark and do not combine this option with `-cpuprofile`. Ordinary `-cpuprofile` includes fixture warm-up and can emphasize initial booking work. `BenchmarkDenseFirstStep` and `BenchmarkDenseTransitFirstStep` separately time the first monthly update of a prebuilt dense fixture, excluding fixture construction; use `-benchtime=1x -count=3` for those comparisons.
 
-The regular `go run . -benchmark 30` output includes hardware, allocations, GC count, final heap size and population trace. This fixture lacks civic/transit load and can lose residents to pollution/unrest; neither an emptying city nor an engine-only timing establishes sustainable large-city performance. See the measured checkpoint in [world and scale](features/02-world-and-building.md).
+The regular `go run . -benchmark 30` output includes hardware, allocations, GC count, final heap size and population trace. This fixture lacks civic/transit load and can lose residents to pollution/unrest; neither an emptying city nor an engine-only timing establishes sustainable large-city performance. See the measured checkpoints in [world and scale](features/02-world-and-building.md).
+
+### Local Monitoring (Prometheus + Grafana)
+
+The Go server exposes stdlib-only Prometheus metrics at `http://127.0.0.1:8080/metrics` (tick latency histograms, per-phase step/analyze timings, publish/persist overhead, snapshot sizes, city counters and Go heap/GC stats). To graph live behavior over time locally:
+
+```sh
+docker compose -f monitoring/docker-compose.yml up -d
+```
+
+- **Grafana:** `http://127.0.0.1:3000` (auto-provisioned **Civic Frontier — Simulation & Runtime Performance** dashboard)
+- **Prometheus:** `http://127.0.0.1:9090` (scrapes `127.0.0.1:8080/metrics` every 2 s)
 
 Browser checks additionally need Node 20+, Playwright and Chromium. **They reset the connected QA city**, so use a separate server/data directory:
 

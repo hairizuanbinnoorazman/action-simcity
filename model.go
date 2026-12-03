@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 const DefaultMapSize = 128
@@ -242,7 +243,7 @@ func BuildingAdjacent(w *World, anchor int) []int {
 	return out
 }
 
-var supportedMapSizes = [...]int{DefaultMapSize, 256}
+var supportedMapSizes = [...]int{DefaultMapSize, 256, 512}
 
 func supportedMapSize(size int) bool {
 	for _, s := range supportedMapSizes {
@@ -811,11 +812,23 @@ func componentsWithEdges(w *World, predicate func(*Tile) bool, edge func(int, in
 	return labels, groups
 }
 func Analyze(w *World) *Analysis {
-	return analyzeInternal(w, true)
+	return analyzeInternalTimed(w, true, nil)
 }
 
 func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
+	return analyzeInternalTimed(w, fullSnapshot, nil)
+}
+
+func analyzeInternalTimed(w *World, fullSnapshot bool, timings *analyzeTimings) *Analysis {
+	var t0, tStart time.Time
+	if timings != nil {
+		tStart = time.Now()
+		t0 = tStart
+	}
 	labels, groups := RoadComponents(w)
+	if timings != nil {
+		timings.RoadComponents = time.Since(t0)
+	}
 	var waterLabels []int
 	var waterExt []bool
 	a := &Analysis{Status: map[int]*Status{}, RoadLabels: labels, Lines: []Line{}, Groups: make([]RoadGroup, len(groups)), Population: Population(w)}
@@ -867,7 +880,14 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	if hasWaterBuildings {
 		waterLabels, waterExt = WaterComponents(w)
 	}
+	var tUtil time.Time
+	if timings != nil {
+		tUtil = time.Now()
+	}
 	a.Utilities = AnalyzeUtilities(w, a.Status)
+	if timings != nil {
+		timings.Utilities = time.Since(tUtil)
+	}
 	for i := range w.Tiles {
 		st, ok := a.Status[i]
 		if !ok {
@@ -1129,7 +1149,14 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	a.Transfer = TransferPreview{reserve, maxInt(0, int(math.Floor(w.Food))-reserve), maxInt(0, int(math.Floor(w.Goods))), 2}
 
 	a.Factories = AnalyzeFactories(w, a)
+	var tPoll time.Time
+	if timings != nil {
+		tPoll = time.Now()
+	}
 	a.Pollution = AnalyzePollution(w, a, fullSnapshot)
+	if timings != nil {
+		timings.Pollution = time.Since(tPoll)
+	}
 	a.Tourism = AnalyzeTourism(w, a)
 	a.Space = AnalyzeSpace(w, a)
 	a.Zones = AnalyzeZones(w, a)
@@ -1141,6 +1168,14 @@ func analyzeInternal(w *World, fullSnapshot bool) *Analysis {
 	}
 	if fullSnapshot {
 		a.Labor = AnalyzeLabor(w, a)
+	}
+	if timings != nil {
+		total := time.Since(tStart)
+		other := total - timings.RoadComponents - timings.Utilities - timings.Pollution
+		if other < 0 {
+			other = 0
+		}
+		timings.Other = other
 	}
 	return a
 }

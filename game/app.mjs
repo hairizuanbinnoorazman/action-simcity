@@ -48,6 +48,31 @@ const miniCache = document.createElement('canvas');
 miniCache.width = 150;
 miniCache.height = 150;
 const mcc = miniCache.getContext('2d');
+const overviewCache = document.createElement('canvas');
+overviewCache.width = SIZE;
+overviewCache.height = SIZE;
+const occ = overviewCache.getContext('2d');
+let overviewKey = '';
+const colorU32Cache = new Map();
+function colorU32(hex) {
+  let v = colorU32Cache.get(hex);
+  if (v !== undefined) return v;
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const r = parseInt(h.slice(0, 2), 16) || 0;
+  const g = parseInt(h.slice(2, 4), 16) || 0;
+  const b = parseInt(h.slice(4, 6), 16) || 0;
+  v = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  colorU32Cache.set(hex, v);
+  return v;
+}
+function blendU32(base, overlayHex, alpha) {
+  const o = colorU32(overlayHex);
+  const inv = 1 - alpha;
+  const r = Math.round((base & 255) * inv + (o & 255) * alpha);
+  const g = Math.round(((base >> 8) & 255) * inv + ((o >> 8) & 255) * alpha);
+  const b = Math.round(((base >> 16) & 255) * inv + ((o >> 16) & 255) * alpha);
+  return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+}
 
 let world = initial.world;
 let analysis = hydrate(initial.analysis);
@@ -78,6 +103,8 @@ function connectionStatus() {
 function syncMapDimensions() {
   document.body.dataset.mapSize=String(SIZE);
   mini.width=mini.height=miniCache.width=miniCache.height=Math.max(150,SIZE);
+  overviewCache.width=overviewCache.height=SIZE;
+  overviewKey='';
   $('coordinate-range').textContent=`(0–${SIZE-1})`;
   $('map-dimensions').textContent=`${SIZE} × ${SIZE}`;
   $('map-summary').textContent=`Temperate region · ${(SIZE*SIZE).toLocaleString()} map cells (${SIZE} × ${SIZE})`;
@@ -1138,7 +1165,7 @@ function renderPanel() {
     document.querySelectorAll('[data-cancel-import]').forEach(b=>b.onclick=()=>sendCommand('cancel_goods_import',{value:Number(b.dataset.cancelImport)}).then(r=>toast(r.reason)));
     $('dispatch').onclick = () => sendCommand('dispatch', { to: $('destination').value, resource: $('resource').value, amount: Number($('amount').value) }).then(r => toast(r.reason));
   } else {
-    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, ${SIZE/2})</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on clear land beside a connected local road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. In <b>City guide</b>, expand <b>Stop order</b> to move stops earlier/later and compare round-trip time and headway. Services travel back along the reverse order. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>${SIZE} × ${SIZE} total square-grid cells. Choose the next city’s map size beside New; 256 × 256 provides four times the land. Developed-city performance at that size is still under testing. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain unfinished requirements.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
+    $('panel-content').innerHTML = `<span class="eyebrow">FIELD NOTES</span><h2>Your city, step by step.</h2><div class="help"><ol><li>Start paused. Extend the west road from <b>(20, ${SIZE/2})</b>. Click tiles or drag; diagonals become connected right-angle paths.</li><li>Place a <b>Power plant</b>, <b>Water works</b> (includes sewage treatment) and a <b>farm</b> (Food) beside connected local roads. If using a <b>Well pump</b>, add separate <b>Sewage treatment</b>. <b>Solar farms</b> vary by season; provide enough backup power/storage and check City care for current generation, demand and shortfalls. Open <b>Zoning</b> and paint <b>Residential, Commercial and Industrial zones</b>. Developers build after demand, access and projected utility checks; construction takes two supported months after approval. Choose low/medium/high density limits and a 1×1, 3×3 or 5×5 brush. City guide and parcel inspection explain stalled development. The city pays zoning fees; developers fund construction. Manual R/C/I tools remain under <b>Direct build (legacy)</b>. Local roads include basic underground conduits (<b>24 power / 12 water / 12 sewer</b>) — once your town grows beyond 12 water/sewer demand, upgrade the street corridor using <b>Utilities → Water main / Sewer main / Power main</b> (60–120 capacity). Multi-cell venues, ports, airports and launch pads occupy <b>2×2 footprints</b> on level dry land.</li><li><b>Expressways:</b> Use Streets → Expressway ramp to connect local streets to highways. Merely touching a highway creates no entrance. A ramp can replace one entrance tile; it serves vehicles only, with no building frontage or automatic conduits. City guide shows access issues.</li><li><b>Rail, Buses, BRT & Ferries:</b> Lay track + two stations for rail/metro/LRT/tram (note: surface <b>Railway</b> & <b>LRT</b> can cross local roads on dry land (+$50 crossing works and $0.40/month), adding road/rail waits. Expressways and water cannot share surface crossings; use <b>Metro</b> beneath streets; <b>Street tram</b> embeds on local roads, bike avenues or bus lanes). For buses (under <b>Rail & Bus</b>), place a <b>Bus depot</b> and two <b>Bus stops</b> on clear land beside a connected local road network; upgrade streets to <b>Bus / BRT lanes</b> for faster, higher-reliability BRT corridors. Place two <b>Ferry terminals</b> beside the navigable river or a dug canal to open river ferry transit. <b>Immigration transfers:</b> a supplied transit link can bring arrivals from a gateway into road-disconnected housing/job districts. In <b>City guide</b>, expand <b>Stop order</b> to move stops earlier/later and compare round-trip time and headway. Services travel back along the reverse order. Fleet 0 stops onward bookings; restore it in City guide. Immigration boardings share line budgets with commuters and appear in the guide. Inspect a home to show its last arrival route, including gateway, stops and walking links.</li><li><b>Traffic congestion:</b> Open <b>Traffic</b> or the traffic map overlay to inspect car, bus/tram and sourced-lorry demand, road capacity and persistent monthly backlogs. Even empty operated buses use roads. Heavy lorries use three capacity units and travel slowly. Compare road capacities; protected BRT lanes reserve public capacity. Inspect jam switches safely to Inspect. Backlogs slow the next month’s routing, while individual vehicle/cargo waiting remains unfinished.</li><li><b>Walking & cycling paths:</b> In Streets, lay separate shared paths between local streets. People can walk or cycle through them, including across path bridges; cars, buses and lorries cannot. They add no conduits or building frontage. Clear existing roads or surface track first. Buildings still require local-road service access.</li><li><b>Commute planning:</b> Inspect housing and choose <b>Compare commutes</b> for live walking/transit, cycling and driving costs. Show a route, adjust service fares/fleets, then refresh. This preview compares shared job/seat capacity before other households claim it; monthly results can differ.</li><li><b>Factory storage:</b> Factories hold 60 goods per density level and stop producing when full. Inspect a factory to see its live store, next output preview and completed-month output held for lack of space. Connect shops, export gateways or freight collection to free space; production uses that space next month. Standby uses 25% utility demand and 10% industrial emissions; partial production scales between standby and full load. Existing excess stock is kept, and demolition salvages it as unlocated city goods.</li><li><b>Goods and lorries:</b> City guide shows located factory/gateway stock, sourced road deliveries and unmet shop demand. Order paid, delayed goods imports in Strategy through an outside road, cargo port or cargo airport. Gold lorries are representative delivery samples, slower than cars. Road cargo currently completes within a month; Traffic shows monthly road queues and routing delays; individual vehicle/cargo queues remain unfinished.</li><li><b>Freight railway:</b> Under Rail & Bus, place two Freight terminals beside heavy railway and supplied roads. Put factories nearest the source terminal and shops nearest the receiver; lay a continuous railway between them. Advance months to load, travel and unload. City guide shows cargo, stored goods and rail-supplied sales. Broken track holds goods until repaired; demolition salvages stored and incoming goods.</li><li><b>Pollution meters:</b> Open <b>City care</b> to monitor separate <b>Air, Water, Soil (persistent) and Noise</b> meters (residential average/max AND site hotspots) plus separate <b>Carbon</b> accounting. Use pollution map overlays to inspect hotspots.</li><li><b>Labor, resentment & unrest:</b> City care reconciles total population, working age, labor force, not-in-labor-force, students, retired, sector employment and unemployment rate (unemployed ÷ labor force). Sustained unemployment, shortages, utility outages, civic service cuts, high taxes or severe pollution escalate grievances through <b>protest → strike → riot</b>. Fix root causes and fund training or relief to recover.</li><li><b>Tourism & venues:</b> Build <b>Hotels</b>, <b>Large malls</b>, <b>Expo centres</b>, <b>Concert halls</b> and <b>Designer landmarks</b>. Open <b>Tourism</b> to book or cancel expos/concerts and track visitors separately from residents.</li><li><b>Air, Sea & Space:</b> Build <b>Marinas</b>, <b>Passenger seaports</b> and <b>Cargo ports</b> along navigable water. Passenger seaports need water connected to the map edge; ships arrive in even-numbered months and processing continues monthly. City guide shows immigration queues and supported settlement. Build <b>Airports</b> and <b>Private jet terminals</b> on land, and a <b>Space R&D campus + Launch complex + Recovery pad</b> to research and adopt reusable rockets and compete against Harbor Orbital and Highland Launch in <b>Strategy</b>.</li><li><b>Terrain & landscaping:</b> Use <b>Terrain</b> tools (Raise, Lower, Flatten, Smooth, Canal/pond, Trees, Plaza) with adjustable brush size and earthworks previews. Steep slopes (>1 level) block building foundations and rail/road grades; dry-land cuts interrupt underground utilities.</li><li>Right-drag or WASD/arrows pans; scroll or +/− zooms. Click minimap to travel. <b>Esc</b> selects Inspect; <b>B</b> selects Bulldoze. The Go server owns all state, ticking, validation and durable saves.</li></ol><h3>Prototype boundaries</h3><p>${SIZE} × ${SIZE} total square-grid cells. Choose the next city’s map size beside New (128, 256, or 512 × 512). Rendering uses automatic zoom-level granularity (High/Medium/Low) while the Go simulation remains authoritative and conserved. Lane-level traffic physics, rail signal blocks, full multi-city diplomatic warfare and calibrated physical environmental units remain unfinished requirements.</p><button id="recover" class="primary">Recover server autosave</button><button id="migrate">Import prior browser save</button><button id="reset" class="reset">Start a new city…</button></div>`;
     if ($('recover')) $('recover').onclick = () => sendCommand('recover').then(r => toast(r.reason));
     if ($('migrate')) $('migrate').onclick = () => {
       try {
@@ -1514,9 +1541,14 @@ canvas.onpointerup = canvas.onpointercancel = () => {
   dragStartedNoOp = false;
 };
 canvas.onpointerleave = () => { hover = null; updateToolInfo(); };
+function minZoomLevel(r=canvas.getBoundingClientRect()) {
+  if (SIZE <= 128) return 5;
+  const fit = Math.min(r.width || 800, r.height || 600) / SIZE * 0.92;
+  return Math.max(1.0, Math.min(5, fit));
+}
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
-  zoom = Math.max(5, Math.min(55, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  zoom = Math.max(minZoomLevel(), Math.min(55, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
 }, { passive: false });
 function clampCamera(r=canvas.getBoundingClientRect()) {
   const halfWidth=Math.min(SIZE/2,r.width/zoom/2),halfHeight=Math.min(SIZE/2,r.height/zoom/2);
@@ -1530,7 +1562,7 @@ mini.onclick = e => {
 };
 $('home-view').onclick = () => { camera = { x: 22, y: SIZE/2 }; zoom = 23; };
 $('zoom-in').onclick = () => (zoom = Math.min(55, zoom * 1.2));
-$('zoom-out').onclick = () => (zoom = Math.max(5, zoom / 1.2));
+$('zoom-out').onclick = () => (zoom = Math.max(minZoomLevel(), zoom / 1.2));
 function parseCoords() {
   const sx = $('tile-x').value.trim(), sy = $('tile-y').value.trim();
   if (sx === '' || sy === '') return null;
@@ -1642,18 +1674,111 @@ function drawChart() {
   c.stroke();
 }
 
-// Render minimap onto cached offscreen canvas only when world state updates (eliminates 16,384 tile loops at 60 FPS!).
+function baseTileColorHex(t) {
+  const anchor = t.partOf ? world.tiles[t.partOf - 1] : t;
+  if (anchor.building) return t.abandoned ? '#777f7d' : (TOOLS[anchor.building]?.color || '#b8c4a6');
+  if (t.road) return t.road === 'sharedPath' ? '#95c488' : t.road === 'highway' ? '#485565' : '#3f4b46';
+  if (t.track) return TOOLS[t.track]?.color || '#e8b56a';
+  if (t.terrain === 'water') return '#507d8c';
+  if (t.surface === 'pond') return '#5f9db0';
+  if (t.surface === 'trees') return '#4d7c52';
+  if (t.surface === 'plaza') return '#c2b99b';
+  if (t.zone) return TOOLS['zone' + t.zone[0].toUpperCase() + t.zone.slice(1)]?.color || '#7f9872';
+  if (t.elevation > 0) return ['#96ac7e', '#a3b584', '#b0bc8a', '#bec392', '#cabf9a', '#d4c8a6'][Math.min(5, t.elevation - 1)];
+  return '#7f9872';
+}
+
+// Fast pixel-buffer minimap & overview renderer (~1–2 ms even for 512x512 = 262,144 cells!).
 function drawMini() {
-  const s = mini.width / SIZE;
-  mcc.fillStyle = '#7f9872';
-  mcc.fillRect(0, 0, mini.width, mini.height);
-  world.tiles.forEach((t, i) => {
-    if (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface) {
-      const anchor = t.partOf ? world.tiles[t.partOf - 1] : t;
-      mcc.fillStyle = anchor.building ? TOOLS[anchor.building].color : t.road ? '#3f4b46' : t.track ? TOOLS[t.track].color : t.terrain === 'water' ? '#507d8c' : t.surface === 'pond' ? '#5f9db0' : t.surface === 'trees' ? '#4d7c52' : t.surface === 'plaza' ? '#c2b99b' : t.zone?TOOLS['zone'+t.zone[0].toUpperCase()+t.zone.slice(1)].color:'#9eb084';
-      mcc.fillRect(i % SIZE * s, Math.floor(i / SIZE) * s, Math.max(1, s), Math.max(1, s));
+  overviewKey = '';
+  const w = SIZE, h = SIZE;
+  if (overviewCache.width !== w || overviewCache.height !== h) {
+    overviewCache.width = w;
+    overviewCache.height = h;
+  }
+  const img = occ.createImageData(w, h);
+  const buf = new Uint32Array(img.data.buffer);
+  const tiles = world.tiles;
+  const landDef = colorU32('#7f9872');
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    if (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone) {
+      buf[i] = colorU32(baseTileColorHex(t));
+    } else {
+      buf[i] = landDef;
     }
-  });
+  }
+  occ.putImageData(img, 0, 0);
+  mcc.imageSmoothingEnabled = false;
+  mcc.clearRect(0, 0, miniCache.width, miniCache.height);
+  mcc.drawImage(overviewCache, 0, 0, miniCache.width, miniCache.height);
+}
+
+function ensureOverview(overlay) {
+  const key = `${runtime.revision}:${SIZE}:${overlay}`;
+  if (overviewKey === key) return;
+  overviewKey = key;
+  const w = SIZE, h = SIZE;
+  if (overviewCache.width !== w || overviewCache.height !== h) {
+    overviewCache.width = w;
+    overviewCache.height = h;
+  }
+  const img = occ.createImageData(w, h);
+  const buf = new Uint32Array(img.data.buffer);
+  const tiles = world.tiles;
+  const landDef = colorU32('#879f79');
+  const isPoll = overlay.endsWith('Pollution');
+  const isUtil = overlay === 'cable' || overlay === 'pipe' || overlay === 'sewer';
+  const isCov = overlay === 'schoolCoverage' || overlay === 'policeCoverage' || overlay === 'fireCoverage' || overlay === 'safetyCoverage';
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    let c = (t.terrain === 'water' || t.road || t.track || t.building || t.partOf || t.elevation > 0 || t.surface || t.zone)
+      ? colorU32(baseTileColorHex(t))
+      : landDef;
+    if (overlay === 'roads' && t.road) {
+      const g = analysis.groups[analysis.roadLabels[i]];
+      c = blendU32(c, g?.external ? '#8fef9e' : '#f6ae6a', 0.55);
+    } else if (overlay === 'services' && t.building) {
+      const s = analysis.status.get(i);
+      if (s) c = blendU32(c, s.active ? '#58d68d' : '#ff6b5a', 0.65);
+    } else if (overlay === 'traffic' && t.road) {
+      const b = analysis.traffic?.roads?.[i], queued = trafficUnits(b?.queue);
+      c = blendU32(c, queued > 0 ? '#e45e4c' : b?.ratio > .7 ? '#edb95d' : '#58c592', 0.65);
+    } else if (isUtil && utilityLevel(t, overlay)) {
+      c = blendU32(c, TOOLS[overlay].color, utilityLevel(t, overlay) === 2 ? 0.85 : 0.55);
+    } else if (isCov && t.building === 'home' && t.pop > 0) {
+      const cov = world.last.civic?.coverage[i];
+      const ok = cov && (overlay === 'schoolCoverage' ? cov.students >= cov.children : overlay === 'policeCoverage' ? cov.police >= 0.75 : overlay === 'fireCoverage' ? cov.fire >= 0.75 : cov.police >= 0.75 && cov.fire >= 0.75);
+      c = blendU32(c, ok ? '#58d68d' : '#f08c5c', 0.65);
+    } else if (isPoll && analysis.pollution) {
+      const exp = analysis.pollution.tiles.get(i);
+      if (exp) {
+        const val = overlay === 'airPollution' ? exp.air : overlay === 'waterPollution' ? exp.water : overlay === 'soilPollution' ? exp.soil : exp.noise;
+        if (val >= 50) c = blendU32(c, '#e24c44', 0.62);
+        else if (val >= 25) c = blendU32(c, '#ed924a', 0.48);
+        else if (val >= 5) c = blendU32(c, '#e8d068', 0.34);
+      }
+    } else if (overlay === 'elevation' && t.terrain !== 'water') {
+      const elev = tileElevation(t);
+      const x = i % SIZE, y = (i / SIZE) | 0;
+      const steep = (x > 0 && Math.abs(tileElevation(tiles[i - 1]) - elev) > 1) ||
+        (x + 1 < SIZE && Math.abs(tileElevation(tiles[i + 1]) - elev) > 1) ||
+        (y > 0 && Math.abs(tileElevation(tiles[i - SIZE]) - elev) > 1) ||
+        (y + 1 < SIZE && Math.abs(tileElevation(tiles[i + SIZE]) - elev) > 1);
+      if (steep) c = blendU32(c, '#e8604c', 0.55);
+    }
+    if (t.fire) c = colorU32('#ff5233');
+    buf[i] = c;
+  }
+  occ.putImageData(img, 0, 0);
+}
+
+function activeGranularity() {
+  const mode = $('granularity')?.value || 'auto';
+  if (mode !== 'auto') return mode;
+  if (zoom >= 8) return 'high';
+  if (zoom >= 3.5) return 'medium';
+  return 'low';
 }
 
 function landColor(elev, n) {
@@ -1744,6 +1869,17 @@ function draw(now) {
   const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(SIZE, Math.ceil(left + r.width / zoom));
   const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(SIZE, Math.ceil(top + r.height / zoom));
   const overlay = $('overlay').value;
+  const lod = activeGranularity();
+  document.body.dataset.lod = lod;
+
+  if (lod === 'low') {
+    // Low granularity (high-level overview): O(1) cached bitmap blit for 60 FPS even on 512x512!
+    ensureOverview(overlay);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(overviewCache, x0, y0, x1 - x0, y1 - y0, (x0 - left) * zoom, (y0 - top) * zoom, (x1 - x0) * zoom, (y1 - y0) * zoom);
+    ctx.imageSmoothingEnabled = true;
+  } else {
+  const highDetail = lod === 'high';
 
   // Pass 1: terrain, landscaping surfaces, roads, tracks
   for (let y = y0; y < y1; y++) {
@@ -1753,12 +1889,12 @@ function draw(now) {
       const elev = tileElevation(t);
       ctx.fillStyle = t.terrain === 'water' ? ['#628c9c', '#668f9d', '#608b99'][n % 3] : landColor(elev, n);
       ctx.fillRect(px, py, zoom + 0.4, zoom + 0.4);
-      if (zoom > 10) {
+      if (highDetail && zoom > 10) {
         ctx.strokeStyle = '#49634515';
         ctx.lineWidth = 0.5;
         ctx.strokeRect(px, py, zoom, zoom);
       }
-      if (t.terrain !== 'water') {
+      if (highDetail && t.terrain !== 'water') {
         const rightTile = at(world, x + 1, y);
         const downTile = at(world, x, y + 1);
         if (rightTile && rightTile.terrain !== 'water' && tileElevation(rightTile) !== elev) {
@@ -1774,29 +1910,40 @@ function draw(now) {
       }
       if(t.zone) {
         const col=TOOLS['zone'+t.zone[0].toUpperCase()+t.zone.slice(1)].color;
-        ctx.fillStyle=col+($('overlay').value==='zoning'?'88':'44');ctx.fillRect(px+1,py+1,zoom-2,zoom-2);
-        if(t.zoneBuild) {ctx.save();ctx.setLineDash([3,3]);ctx.strokeStyle=t.zoneHold?'#ed9a72':'#f3e9b4';ctx.lineWidth=2;ctx.strokeRect(px+zoom*.16,py+zoom*.16,zoom*.68,zoom*.68);ctx.restore();}
+        ctx.fillStyle=col+(overlay==='zoning'?'88':'44');ctx.fillRect(px+1,py+1,zoom-2,zoom-2);
+        if(highDetail && t.zoneBuild) {ctx.save();ctx.setLineDash([3,3]);ctx.strokeStyle=t.zoneHold?'#ed9a72':'#f3e9b4';ctx.lineWidth=2;ctx.strokeRect(px+zoom*.16,py+zoom*.16,zoom*.68,zoom*.68);ctx.restore();}
       }
       if (t.surface === 'trees') {
-        ctx.fillStyle = '#3d6b47';
-        ctx.beginPath(); ctx.arc(px + zoom * 0.34, py + zoom * 0.42, zoom * 0.22, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#538958';
-        ctx.beginPath(); ctx.arc(px + zoom * 0.64, py + zoom * 0.56, zoom * 0.23, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#6da367';
-        ctx.beginPath(); ctx.arc(px + zoom * 0.48, py + zoom * 0.34, zoom * 0.18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#4d7c52';
+        if (highDetail) {
+          ctx.fillStyle = '#3d6b47';
+          ctx.beginPath(); ctx.arc(px + zoom * 0.34, py + zoom * 0.42, zoom * 0.22, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#538958';
+          ctx.beginPath(); ctx.arc(px + zoom * 0.64, py + zoom * 0.56, zoom * 0.23, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#6da367';
+          ctx.beginPath(); ctx.arc(px + zoom * 0.48, py + zoom * 0.34, zoom * 0.18, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillRect(px + zoom * 0.15, py + zoom * 0.15, zoom * 0.7, zoom * 0.7);
+        }
       } else if (t.surface === 'plaza') {
         ctx.fillStyle = '#c9bfa3';
         ctx.fillRect(px + zoom * 0.08, py + zoom * 0.08, zoom * 0.84, zoom * 0.84);
-        ctx.strokeStyle = '#8b8269';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(px + zoom * 0.2, py + zoom * 0.2, zoom * 0.6, zoom * 0.6);
+        if (highDetail) {
+          ctx.strokeStyle = '#8b8269';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + zoom * 0.2, py + zoom * 0.2, zoom * 0.6, zoom * 0.6);
+        }
       } else if (t.surface === 'pond') {
         ctx.fillStyle = '#528b9c';
-        ctx.beginPath(); ctx.ellipse(px + zoom * 0.5, py + zoom * 0.5, zoom * 0.36, zoom * 0.28, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#97c7cf';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      } else if (!t.road && !t.track && !t.building && !t.partOf && t.terrain !== 'water' && (x * 31 + y * 19) % 23 === 0) {
+        if (highDetail) {
+          ctx.beginPath(); ctx.ellipse(px + zoom * 0.5, py + zoom * 0.5, zoom * 0.36, zoom * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#97c7cf';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          ctx.fillRect(px + zoom * 0.14, py + zoom * 0.2, zoom * 0.72, zoom * 0.6);
+        }
+      } else if (highDetail && !t.road && !t.track && !t.building && !t.partOf && t.terrain !== 'water' && (x * 31 + y * 19) % 23 === 0) {
         ctx.fillStyle = '#527356';
         ctx.beginPath(); ctx.arc(px + zoom * 0.5, py + zoom * 0.5, zoom * 0.17, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#6c8b60';
@@ -1806,80 +1953,90 @@ function draw(now) {
       if (t.road) {
         const wide = t.road === 'sharedPath' ? 0.36 : t.road === 'highway' ? 0.91 : 0.7;
         const onWater = t.terrain === 'water';
-        if (onWater) {
-          // Bridge shadow & stone/steel abutments over navigable waterway
-          ctx.fillStyle = '#1b354088';
-          ctx.fillRect(px + zoom * 0.04, py + zoom * 0.16, zoom * 0.92, zoom * 0.84);
-          ctx.fillStyle = '#3d4a50';
-          ctx.fillRect(px + zoom * (1 - wide) / 2 - 1.5, py + zoom * (1 - wide) / 2 - 1.5, zoom * wide + 3, zoom * wide + 3);
-        }
         const roadColor = t.road === 'sharedPath' ? '#a3d895' : t.road === 'highway' ? '#485565' : t.road === 'ramp' ? '#a78752' : onWater ? '#546166' : '#6d7778';
-        ctx.fillStyle = roadColor;
-        ctx.fillRect(px + zoom * (1 - wide) / 2, py + zoom * (1 - wide) / 2, zoom * wide, zoom * wide);
-        ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : roadColor;
-        ctx.lineWidth = zoom * (t.road === 'sharedPath' ? 0.28 : t.road === 'highway' ? 0.8 : 0.58);
-        ctx.lineCap = 'butt';
-        for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-          if (roadLinked(x,y,dx,dy)) {
-            ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+        if (!highDetail) {
+          ctx.fillStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : roadColor;
+          ctx.fillRect(px + zoom * (1 - wide) / 2, py + zoom * (1 - wide) / 2, zoom * wide, zoom * wide);
+        } else {
+          if (onWater) {
+            // Bridge shadow & stone/steel abutments over navigable waterway
+            ctx.fillStyle = '#1b354088';
+            ctx.fillRect(px + zoom * 0.04, py + zoom * 0.16, zoom * 0.92, zoom * 0.84);
+            ctx.fillStyle = '#3d4a50';
+            ctx.fillRect(px + zoom * (1 - wide) / 2 - 1.5, py + zoom * (1 - wide) / 2 - 1.5, zoom * wide + 3, zoom * wide + 3);
           }
+          ctx.fillStyle = roadColor;
+          ctx.fillRect(px + zoom * (1 - wide) / 2, py + zoom * (1 - wide) / 2, zoom * wide, zoom * wide);
+          ctx.strokeStyle = t.road === 'avenue' ? '#72c7a0' : t.road === 'busLane' ? '#e39a54' : roadColor;
+          ctx.lineWidth = zoom * (t.road === 'sharedPath' ? 0.28 : t.road === 'highway' ? 0.8 : 0.58);
+          ctx.lineCap = 'butt';
+          for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            if (roadLinked(x,y,dx,dy)) {
+              ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+            }
+          }
+          if (onWater) {
+            ctx.strokeStyle = '#d3dfe3';
+            ctx.lineWidth = Math.max(1.2, zoom * 0.06);
+            const horiz = at(world, x - 1, y)?.road || at(world, x + 1, y)?.road;
+            const vert = at(world, x, y - 1)?.road || at(world, x, y + 1)?.road;
+            const pad = zoom * (1 - wide) / 2;
+            if (horiz || !vert) {
+              ctx.beginPath();
+              ctx.moveTo(px, py + pad); ctx.lineTo(px + zoom, py + pad);
+              ctx.moveTo(px, py + zoom - pad); ctx.lineTo(px + zoom, py + zoom - pad);
+              ctx.stroke();
+            }
+            if (vert) {
+              ctx.beginPath();
+              ctx.moveTo(px + pad, py); ctx.lineTo(px + pad, py + zoom);
+              ctx.moveTo(px + zoom - pad, py); ctx.lineTo(px + zoom - pad, py + zoom);
+              ctx.stroke();
+            }
+          }
+          ctx.strokeStyle = t.road === 'highway' ? '#e8d8a2' : t.road === 'busLane' ? '#fff0cf' : '#c8cec3';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([zoom * 0.15, zoom * 0.15]);
+          for (const [dx, dy] of [[0, 1], [1, 0]]) {
+            if (roadLinked(x,y,dx,dy)) {
+              ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+            }
+          }
+          ctx.setLineDash([]);
         }
-        if (onWater) {
-          ctx.strokeStyle = '#d3dfe3';
-          ctx.lineWidth = Math.max(1.2, zoom * 0.06);
-          const horiz = at(world, x - 1, y)?.road || at(world, x + 1, y)?.road;
-          const vert = at(world, x, y - 1)?.road || at(world, x, y + 1)?.road;
-          const pad = zoom * (1 - wide) / 2;
-          if (horiz || !vert) {
-            ctx.beginPath();
-            ctx.moveTo(px, py + pad); ctx.lineTo(px + zoom, py + pad);
-            ctx.moveTo(px, py + zoom - pad); ctx.lineTo(px + zoom, py + zoom - pad);
-            ctx.stroke();
-          }
-          if (vert) {
-            ctx.beginPath();
-            ctx.moveTo(px + pad, py); ctx.lineTo(px + pad, py + zoom);
-            ctx.moveTo(px + zoom - pad, py); ctx.lineTo(px + zoom - pad, py + zoom);
-            ctx.stroke();
-          }
-        }
-        ctx.strokeStyle = t.road === 'highway' ? '#e8d8a2' : t.road === 'busLane' ? '#fff0cf' : '#c8cec3';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([zoom * 0.15, zoom * 0.15]);
-        for (const [dx, dy] of [[0, 1], [1, 0]]) {
-          if (roadLinked(x,y,dx,dy)) {
-            ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
-          }
-        }
-        ctx.setLineDash([]);
       }
-      if (t.road === 'ramp') {
+      if (highDetail && t.road === 'ramp') {
         ctx.fillStyle = '#fff0c5'; ctx.font = `bold ${Math.max(7, zoom*.4)}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('R',px+zoom*.5,py+zoom*.65);
       }
       if (t.track) {
-        if (t.terrain === 'water' && t.track !== 'metro') {
-          ctx.fillStyle = '#33464f';
-          ctx.fillRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
-          ctx.strokeStyle = '#c9d7db';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
-        }
-        ctx.strokeStyle = TOOLS[t.track].color;
-        ctx.lineWidth = zoom * 0.15;
-        ctx.setLineDash(t.track === 'metro' ? [3, 2] : []);
-        let links = 0;
-        for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-          if (at(world, x + dx, y + dy)?.track === t.track) {
-            links++;
-            ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+        if (!highDetail) {
+          ctx.fillStyle = TOOLS[t.track].color;
+          ctx.fillRect(px + zoom * 0.25, py + zoom * 0.25, zoom * 0.5, zoom * 0.5);
+        } else {
+          if (t.terrain === 'water' && t.track !== 'metro') {
+            ctx.fillStyle = '#33464f';
+            ctx.fillRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
+            ctx.strokeStyle = '#c9d7db';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px + zoom * 0.06, py + zoom * 0.24, zoom * 0.88, zoom * 0.52);
           }
+          ctx.strokeStyle = TOOLS[t.track].color;
+          ctx.lineWidth = zoom * 0.15;
+          ctx.setLineDash(t.track === 'metro' ? [3, 2] : []);
+          let links = 0;
+          for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            if (at(world, x + dx, y + dy)?.track === t.track) {
+              links++;
+              ctx.beginPath(); ctx.moveTo(px + zoom / 2, py + zoom / 2); ctx.lineTo(px + zoom / 2 + dx * zoom / 2, py + zoom / 2 + dy * zoom / 2); ctx.stroke();
+            }
+          }
+          if (!links) {
+            ctx.beginPath(); ctx.moveTo(px + zoom * 0.2, py + zoom * 0.5); ctx.lineTo(px + zoom * 0.8, py + zoom * 0.5); ctx.stroke();
+          }
+          ctx.setLineDash([]);
         }
-        if (!links) {
-          ctx.beginPath(); ctx.moveTo(px + zoom * 0.2, py + zoom * 0.5); ctx.lineTo(px + zoom * 0.8, py + zoom * 0.5); ctx.stroke();
-        }
-        ctx.setLineDash([]);
       }
-      if (isLevelCrossing(t)) {
+      if (highDetail && isLevelCrossing(t)) {
         ctx.strokeStyle = '#fff2d4'; ctx.lineWidth = Math.max(2, zoom * 0.09);
         ctx.beginPath(); ctx.moveTo(px + zoom*.16, py + zoom*.16); ctx.lineTo(px + zoom*.35, py + zoom*.35); ctx.moveTo(px + zoom*.35, py + zoom*.16); ctx.lineTo(px + zoom*.16, py + zoom*.35); ctx.stroke();
         ctx.fillStyle = '#e36c5d'; ctx.fillRect(px + zoom*.67, py + zoom*.17, zoom*.19, zoom*.09);
@@ -1912,6 +2069,20 @@ function draw(now) {
       const px = (x - left) * zoom, py = (y - top) * zoom;
       const wPx = zoom * fw, hPx = zoom * fh;
       const color = t.abandoned?'#777f7d':TOOLS[t.building].color;
+      if (!highDetail) {
+        ctx.fillStyle = color;
+        ctx.fillRect(px + zoom * 0.1, py + zoom * 0.1, wPx - zoom * 0.2, hPx - zoom * 0.2);
+        const s = analysis.status.get(idx);
+        if (overlay === 'services' && s) {
+          ctx.fillStyle = s.active ? 'rgba(88,214,141,0.42)' : 'rgba(235,95,75,0.52)';
+          ctx.fillRect(px, py, wPx, hPx);
+        }
+        if (t.fire) {
+          ctx.fillStyle = '#e84824';
+          ctx.fillRect(px + wPx * 0.55, py + zoom * 0.05, Math.max(3, zoom * 0.35), Math.max(3, zoom * 0.35));
+        }
+        continue;
+      }
       if(t.zoneBuild) {ctx.save();ctx.strokeStyle=t.zoneHold?'#ed9a72':'#f3e9b4';ctx.lineWidth=2;ctx.setLineDash([3,3]);ctx.strokeRect(px+zoom*.04,py+zoom*.04,wPx-zoom*.08,hPx-zoom*.08);ctx.restore();}
       ctx.fillStyle = '#243d3550';
       ctx.fillRect(px + zoom * 0.22, py + zoom * 0.25, wPx - zoom * 0.28, hPx - zoom * 0.30);
@@ -1981,7 +2152,8 @@ function draw(now) {
     }
   }
 
-  // Pass 3: per-tile overlays
+  // Pass 3: per-tile overlays (skipped when overlay has no pass-3 layer)
+  if (overlay !== 'normal' && overlay !== 'zoning' && overlay !== 'services' && overlay !== 'roads') {
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const idx = y * SIZE + x;
@@ -2050,6 +2222,8 @@ function draw(now) {
         }
       }
     }
+  }
+  }
   }
 
   // Visible unrest marker on map when protests/strikes/riots are active (dashed ring distinct from fire badge)

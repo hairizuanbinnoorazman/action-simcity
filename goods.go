@@ -127,6 +127,7 @@ func deliverGoods(w *World, a *Analysis, r *GoodsReport, to int, need float64, p
 		}
 	}
 
+	emptied := false
 	for need > 1e-7 && w.Goods > 1e-7 {
 		j, path, minutes := r.router.nearest(a, to, purpose, onlyOrigin)
 		if j < 0 {
@@ -138,9 +139,15 @@ func deliverGoods(w *World, a *Analysis, r *GoodsReport, to int, need float64, p
 		w.Goods -= amount
 		need -= amount
 		delivered += amount
+		if lot.Amount <= 1e-7 {
+			emptied = true
+			r.router.invalidateOrigins()
+		}
 		recordGoodsMovement(r, lot.Origin, to, amount, purpose, path, minutes)
 	}
-	compactGoodsStocks(w)
+	if emptied {
+		compactGoodsStocks(w)
+	}
 	if need > 1e-7 && (purpose == "shop" || purpose == "mall") {
 		r.Unmet += need
 		if r.UnmetBySite == nil {
@@ -179,8 +186,19 @@ type goodsRouter struct {
 	targets                           []bool
 	labels                            []int
 	originsOnRoad                     []int
+	originsValid                      bool
+	originsFactoryOnly                bool
+	originsOnly                       int
+	originsStockLen                   int
+	originsStockPtr                   *GoodsStock
+	originsAnalysis                   *Analysis
+	compHasOrigin                     []bool
 	frontages                         map[int][]int
 	heap                              routeHeap
+}
+
+func (r *goodsRouter) invalidateOrigins() {
+	r.originsValid = false
 }
 
 func newGoodsRouter(w *World) *goodsRouter {
@@ -333,6 +351,95 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	}
 	return nil, 0
 }
+
+// gatewayTree stores a single-source road Dijkstra tree from one origin (e.g. a
+// passenger gateway), preserving exact tie-breaking via heap pop order.
+type gatewayTree struct {
+	dist  []float64
+	prev  []int
+	order []int
+}
+
+func (r *goodsRouter) treeFrom(from int) *gatewayTree {
+	starts := r.frontage(from)
+	if len(starts) == 0 {
+		return nil
+	}
+	n := r.w.CellCount()
+	dist := make([]float64, n)
+	prev := make([]int, n)
+	order := make([]int, n)
+	inf := math.Inf(1)
+	for i := range dist {
+		dist[i] = inf
+		prev[i] = -1
+		order[i] = -1
+	}
+	var h routeHeap
+	for _, s := range starts {
+		c := r.stepCost(s)
+		if c < dist[s] {
+			dist[s] = c
+			prev[s] = s
+			h.push(heapEntry{c, s})
+		}
+	}
+	popRank := 0
+	for h.Len() > 0 {
+		cur := h.pop()
+		if cur.cost > dist[cur.node] {
+			continue
+		}
+		if order[cur.node] < 0 {
+			order[cur.node] = popRank
+			popRank++
+		}
+		for _, nb := range r.w.Adjacent(cur.node) {
+			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {
+				continue
+			}
+			next := cur.cost + r.stepCost(nb)
+			if next < dist[nb] {
+				dist[nb] = next
+				prev[nb] = cur.node
+				h.push(heapEntry{next, nb})
+			}
+		}
+	}
+	return &gatewayTree{dist: dist, prev: prev, order: order}
+}
+
+func (t *gatewayTree) bestEnd(ends []int) (int, float64) {
+	if t == nil {
+		return -1, 0
+	}
+	bestEnd, bestOrd := -1, -1
+	for _, e := range ends {
+		ord := t.order[e]
+		if ord >= 0 && (bestOrd < 0 || ord < bestOrd) {
+			bestOrd = ord
+			bestEnd = e
+		}
+	}
+	if bestEnd < 0 {
+		return -1, 0
+	}
+	return bestEnd, t.dist[bestEnd]
+}
+
+func (t *gatewayTree) pathTo(ends []int) ([]int, float64) {
+	end, cost := t.bestEnd(ends)
+	if end < 0 {
+		return nil, 0
+	}
+	path := []int{end}
+	for t.prev[path[len(path)-1]] != path[len(path)-1] {
+		path = append(path, t.prev[path[len(path)-1]])
+	}
+	reverseInts(path)
+	return path, cost
+}
+
 func validateGoodsStocks(w *World) error {
 	if len(w.GoodsStocks) > w.CellCount() {
 		return fmt.Errorf("too many goods origins")
@@ -438,31 +545,58 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 		return -1, nil, 0
 	}
 	if r.labels == nil {
-		r.labels, _ = RoadComponents(r.w)
-	}
-	for _, i := range r.originCells {
-		r.originsOnRoad[i] = -1
-	}
-	r.originCells = r.originCells[:0]
-	candidates := false
-	for j, lot := range r.w.GoodsStocks {
-		if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
-			continue
+		if a != nil && len(a.RoadLabels) == r.w.CellCount() {
+			r.labels = a.RoadLabels
+		} else {
+			r.labels, _ = RoadComponents(r.w)
 		}
-		if (purpose == "port export" || purpose == "air export") && lot.Kind != "factory" {
-			continue
+	}
+	factoryOnly := purpose == "port export" || purpose == "air export"
+	var stockPtr *GoodsStock
+	if len(r.w.GoodsStocks) > 0 {
+		stockPtr = &r.w.GoodsStocks[0]
+	}
+	if !r.originsValid || r.originsFactoryOnly != factoryOnly || r.originsOnly != onlyOrigin || r.originsStockLen != len(r.w.GoodsStocks) || r.originsStockPtr != stockPtr || r.originsAnalysis != a {
+		for _, i := range r.originCells {
+			r.originsOnRoad[i] = -1
 		}
-		for _, start := range r.frontage(lot.Origin) {
-			for _, end := range ends {
-				if r.labels[start] == r.labels[end] {
-					if r.originsOnRoad[start] < 0 {
-						r.originsOnRoad[start] = j
-						r.originCells = append(r.originCells, start)
+		r.originCells = r.originCells[:0]
+		clear(r.compHasOrigin)
+		for j, lot := range r.w.GoodsStocks {
+			if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
+				continue
+			}
+			if factoryOnly && lot.Kind != "factory" {
+				continue
+			}
+			for _, start := range r.frontage(lot.Origin) {
+				if r.originsOnRoad[start] < 0 {
+					r.originsOnRoad[start] = j
+					r.originCells = append(r.originCells, start)
+					c := r.labels[start]
+					if c >= 0 {
+						if c >= len(r.compHasOrigin) {
+							grown := make([]bool, c+1)
+							copy(grown, r.compHasOrigin)
+							r.compHasOrigin = grown
+						}
+						r.compHasOrigin[c] = true
 					}
-					candidates = true
-					break
 				}
 			}
+		}
+		r.originsValid = true
+		r.originsFactoryOnly = factoryOnly
+		r.originsOnly = onlyOrigin
+		r.originsStockLen = len(r.w.GoodsStocks)
+		r.originsStockPtr = stockPtr
+		r.originsAnalysis = a
+	}
+	candidates := false
+	for _, end := range ends {
+		if c := r.labels[end]; c >= 0 && c < len(r.compHasOrigin) && r.compHasOrigin[c] {
+			candidates = true
+			break
 		}
 	}
 	if !candidates {
@@ -479,11 +613,14 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			continue
 		}
 		if origin := r.originsOnRoad[cur.node]; origin >= 0 {
-			path := []int{cur.node}
-			for r.prev[path[len(path)-1]] != path[len(path)-1] {
-				path = append(path, r.prev[path[len(path)-1]])
+			// Guard against any external stock mutation without invalidateOrigins.
+			if origin < len(r.w.GoodsStocks) && r.w.GoodsStocks[origin].Amount > 1e-7 {
+				path := []int{cur.node}
+				for r.prev[path[len(path)-1]] != path[len(path)-1] {
+					path = append(path, r.prev[path[len(path)-1]])
+				}
+				return origin, path, cur.cost
 			}
-			return origin, path, cur.cost
 		}
 		for _, nb := range r.w.Adjacent(cur.node) {
 			if !RoadConnection(r.w.Tiles[cur.node], r.w.Tiles[nb]) {

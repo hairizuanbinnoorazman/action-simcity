@@ -145,6 +145,9 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 	}
 	router := newGoodsRouter(w)
 	router.car = true
+	if len(a.RoadLabels) == w.CellCount() {
+		router.labels = a.RoadLabels
+	}
 	for _, g := range gateways {
 		if g.Kind == "roadCheckpoint" {
 			router.frontages[g.Anchor] = g.Cells
@@ -156,6 +159,18 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 		homes = append(homes, i)
 	}
 	sort.Ints(homes)
+	// When multiple homes/cohorts query the same gateway, precompute one road
+	// shortest-path tree per eligible gateway instead of O(homes) Dijkstras.
+	useGatewayTrees := len(homes)+len(queue) >= 4
+	var gwTrees []*gatewayTree
+	if useGatewayTrees {
+		gwTrees = make([]*gatewayTree, len(gateways))
+		for k, g := range gateways {
+			if g.Eligible {
+				gwTrees[k] = router.treeFrom(g.Anchor)
+			}
+		}
+	}
 	for _, i := range homes {
 		h := immigrationHome(r, i)
 		h.Requested = wanted[i]
@@ -165,17 +180,28 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 		}
 		best := -1
 		bestCost := math.Inf(1)
+		ends := router.frontage(i)
 		for k, g := range gateways {
 			if !g.Eligible {
 				continue
 			}
-			path, cost := router.path(g.Anchor, i)
-			if len(path) == 0 {
+			var found bool
+			var cost float64
+			if useGatewayTrees {
+				var end int
+				end, cost = gwTrees[k].bestEnd(ends)
+				found = end >= 0
+			} else {
+				var path []int
+				path, cost = router.path(g.Anchor, i)
+				found = len(path) > 0
+			}
+			if !found {
 				if route, ok := transit.route(g, i); ok {
-					path, cost = route.path, route.minutes
+					found, cost = len(route.path) > 0, route.minutes
 				}
 			}
-			if len(path) > 0 && cost < bestCost {
+			if found && cost < bestCost {
 				best = k
 				bestCost = cost
 			}
@@ -238,7 +264,11 @@ func AllocateImmigration(w *World, a *Analysis, wanted map[int]int, movement *Mi
 			if n == 0 {
 				h.Reason = "Food reserve exhausted"
 			}
-			path, minutes = router.path(q.Gateway, q.Home)
+			if useGatewayTrees {
+				path, minutes = gwTrees[byAnchor[q.Gateway]].pathTo(router.frontage(q.Home))
+			} else {
+				path, minutes = router.path(q.Gateway, q.Home)
+			}
 			carPeople := immigrationRoadAllowance(w, path, r.RoadPasses, n)
 			if carPeople > 0 {
 				n = carPeople
