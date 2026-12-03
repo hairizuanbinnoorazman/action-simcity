@@ -209,3 +209,40 @@ func TestNearestSharedFrontageDoesNotBuildWholeRoadGraph(t *testing.T) {
 		t.Fatal("zero-expansion delivery built a whole-network graph")
 	}
 }
+
+func TestNearestCompactScratchWrapsWithoutStaleDistances(t *testing.T) {
+	for _, size := range []int{128, 1024} {
+		w := newWorld(size)
+		y := size / 2
+		for x := 21; x <= 40; x++ {
+			put(t, w, x, y, "road")
+		}
+		for _, p := range []struct {
+			x    int
+			kind string
+		}{{20, "power"}, {21, "water"}, {23, "factory"}, {26, "shop"}, {35, "factory"}} {
+			put(t, w, p.x, y-1, p.kind)
+		}
+		left, right, to := (y-1)*size+23, (y-1)*size+35, (y-1)*size+26
+		w.GoodsStocks = []GoodsStock{{left, "factory", 20}, {right, "factory", 20}}
+		a := Analyze(w)
+		r := newGoodsRouter(w)
+		if i, _, _ := r.nearest(a, to, "shop", -1); i < 0 || r.compact == nil {
+			t.Fatal("fixture did not traverse the road graph")
+		}
+		if len(r.nearestDist) != r.compact.nodeCount {
+			t.Fatal("search scratch is not road-sized")
+		}
+		r.nearestEpoch = ^uint32(0)
+		for u := range r.nearestSeen {
+			r.nearestSeen[u] = 1
+			r.nearestDist[u] = 0
+		}
+		i, path, cost := r.nearest(a, to, "shop", right)
+		old := newGoodsRouter(w)
+		j, expected, time := old.nearestReference(a, to, "shop", right)
+		if i < 0 || i != j || !reflect.DeepEqual(path, expected) || cost != time || r.nearestEpoch != 1 {
+			t.Fatal("wrapped search reused stale distances", size, path, expected)
+		}
+	}
+}

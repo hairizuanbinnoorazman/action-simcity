@@ -176,6 +176,10 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // Reuse Dijkstra scratch across deliveries. Every building frontage is seeded,
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
+	nearestDist                       []float64
+	nearestPrev                       []int32
+	nearestSeen                       []uint32
+	nearestEpoch                      uint32
 	food                              bool
 	foodFarmOnly                      bool
 	sparse                            bool
@@ -205,6 +209,25 @@ type goodsRouter struct {
 	frontages                         map[int][]int
 	heap                              routeHeap
 	compact                           *compactRoadGraph
+}
+
+// Generation markers reuse road-sized scratch without clearing the entire map.
+func (r *goodsRouter) startNearestGraph(g *compactRoadGraph) {
+	if len(r.nearestDist) != g.nodeCount {
+		r.nearestDist = make([]float64, g.nodeCount)
+		r.nearestPrev = make([]int32, g.nodeCount)
+		r.nearestSeen = make([]uint32, g.nodeCount)
+	}
+	r.nearestEpoch++
+	if r.nearestEpoch == 0 {
+		clear(r.nearestSeen)
+		r.nearestEpoch = 1
+	}
+}
+func (r *goodsRouter) visitNearest(u int, cost float64, prev int) {
+	r.nearestSeen[u] = r.nearestEpoch
+	r.nearestDist[u] = cost
+	r.nearestPrev[u] = int32(prev)
 }
 
 func (r *goodsRouter) invalidateOrigins() {
@@ -881,9 +904,9 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	if !candidates {
 		return -1, nil, 0
 	}
-	// Cache topology/costs once per router. Keep heap and predecessor IDs as
-	// physical tiles: the original neighbor order, tie breaks and floating-point
-	// addition order remain unchanged across dense and sparse maps.
+	// The first popped frontage can return without graph construction. On first
+	// expansion, remap heap IDs in place: costs/insertion order remain intact,
+	// preserving the heap's cost-only ties and original neighbor/addition order.
 	var graph *compactRoadGraph
 	r.resetSearch()
 	for _, end := range ends {
@@ -893,38 +916,61 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	}
 	for r.heap.Len() > 0 {
 		cur := r.heap.pop()
-		if cur.cost > r.distOf(cur.node) {
-			continue
+		tile, u := cur.node, -1
+		if graph == nil {
+			if cur.cost > r.distOf(tile) {
+				continue
+			}
+		} else {
+			u = cur.node
+			tile = graph.nodeToTile[u]
+			if cur.cost > r.nearestDist[u] {
+				continue
+			}
 		}
 		origin := -1
 		if r.sparse {
-			if o, ok := r.sparseOrigins[cur.node]; ok {
+			if o, ok := r.sparseOrigins[tile]; ok {
 				origin = o
 			}
 		} else {
-			origin = r.originsOnRoad[cur.node]
+			origin = r.originsOnRoad[tile]
 		}
 		if origin >= 0 {
 			// Guard against any external stock mutation without invalidateOrigins.
 			if origin < len(stocks) && stocks[origin].Amount > 1e-7 {
-				path := []int{cur.node}
-				for r.prevOf(path[len(path)-1]) != path[len(path)-1] {
-					path = append(path, r.prevOf(path[len(path)-1]))
+				path := []int{tile}
+				if graph == nil {
+					for r.prevOf(path[len(path)-1]) != path[len(path)-1] {
+						path = append(path, r.prevOf(path[len(path)-1]))
+					}
+				} else {
+					for int(r.nearestPrev[u]) != u {
+						u = int(r.nearestPrev[u])
+						path = append(path, graph.nodeToTile[u])
+					}
 				}
 				return origin, path, cur.cost
 			}
 		}
 		if graph == nil {
 			graph = r.compactGraph()
+			r.startNearestGraph(graph)
+			for _, end := range ends {
+				v := graph.nodeOf(end)
+				r.visitNearest(v, r.distOf(end), v)
+			}
+			for j := range r.heap {
+				r.heap[j].node = graph.nodeOf(r.heap[j].node)
+			}
+			u = graph.nodeOf(tile)
 		}
-		u := graph.nodeOf(cur.node)
 		for e := graph.adjOffset[u]; e < graph.adjOffset[u+1]; e++ {
 			v := int(graph.adj[e])
-			nb := graph.nodeToTile[v]
 			next := cur.cost + graph.cost[v]
-			if next < r.distOf(nb) {
-				r.visit(nb, next, cur.node)
-				r.heap.push(heapEntry{next, nb})
+			if r.nearestSeen[v] != r.nearestEpoch || next < r.nearestDist[v] {
+				r.visitNearest(v, next, u)
+				r.heap.push(heapEntry{next, v})
 			}
 		}
 	}
