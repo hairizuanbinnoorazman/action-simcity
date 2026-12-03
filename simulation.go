@@ -164,6 +164,7 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 	}
 	population := Population(w)
 	food := foodPlan.commit(w)
+	fillFoodStores(w, a, food)
 	served := food.Delivered + food.UnlocatedUsed
 	foodShortage := food.Unmet > 1e-7
 	if foodShortage {

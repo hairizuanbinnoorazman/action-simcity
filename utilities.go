@@ -69,6 +69,8 @@ func UtilityDemand(t Tile) (float64, float64) {
 		return 4 * float64(BuildingLevel(t)), 2 * float64(BuildingLevel(t))
 	case "farm":
 		return 1, 3
+	case "foodStore":
+		return float64(BuildingLevel(t)), .5 * float64(BuildingLevel(t))
 	case "shop":
 		return 1.5 * float64(BuildingLevel(t)), .5 * float64(BuildingLevel(t))
 	case "lab":

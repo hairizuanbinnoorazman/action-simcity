@@ -177,6 +177,7 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
 	food                              bool
+	foodFarmOnly                      bool
 	sparse                            bool
 	touched, targetCells, originCells []int
 	car                               bool
@@ -827,6 +828,9 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 		}
 		clear(r.compHasOrigin)
 		for j, lot := range stocks {
+			if r.foodFarmOnly && lot.Kind != "farm" {
+				continue
+			}
 			if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
 				continue
 			}

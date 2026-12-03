@@ -155,6 +155,8 @@ type World struct {
 	Space                *SpaceState           `json:"space,omitempty"`
 }
 type Tool struct {
+	FoodCapacity    float64 `json:"foodCapacity,omitempty"`
+	FoodHandling    float64 `json:"foodHandling,omitempty"`
 	TrafficCapacity float64 `json:"trafficCapacity,omitempty"`
 	TransitCapacity float64 `json:"transitCapacity,omitempty"`
 	Name            string  `json:"name"`

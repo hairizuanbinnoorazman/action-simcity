@@ -30,7 +30,7 @@ func JobCount(w *World, kind string) int {
 		return 12
 	case "factory":
 		return 24
-	case "farm":
+	case "farm", "foodStore":
 		return 8
 	case "lab":
 		return 12
@@ -124,6 +124,7 @@ func (r *Reach) prev(i int) int {
 	}
 	return r.previous[i]
 }
+
 type CivicFacility struct {
 	I             int     `json:"i"`
 	Type          string  `json:"type"`

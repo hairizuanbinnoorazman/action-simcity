@@ -8,9 +8,10 @@ import (
 // FoodStocks are subsets of Food, sharing the provenance record shape with
 // goods but using a separate inventory and source-kind validation.
 type FoodSupply struct {
-	Located    float64      `json:"located"`
-	Unlocated  float64      `json:"unlocated"`
-	Components map[int]bool `json:"components"`
+	Stores     map[int]FoodStoreState `json:"stores,omitempty"`
+	Located    float64                `json:"located"`
+	Unlocated  float64                `json:"unlocated"`
+	Components map[int]bool           `json:"components"`
 }
 type FoodHome struct {
 	Need      float64 `json:"need"`
@@ -18,6 +19,8 @@ type FoodHome struct {
 	Unlocated float64 `json:"unlocated"`
 }
 type FoodReport struct {
+	Stored        float64          `json:"stored,omitempty"`
+	ByStore       map[int]float64  `json:"byStore,omitempty"`
 	Requested     float64          `json:"requested"`
 	Delivered     float64          `json:"delivered"`
 	UnlocatedUsed float64          `json:"unlocatedUsed"`
@@ -85,6 +88,7 @@ func consumeFood(w *World, amount float64) {
 func AnalyzeFoodSupply(w *World, a *Analysis) *FoodSupply {
 	f := &FoodSupply{Located: locatedFood(w), Components: map[int]bool{}}
 	f.Unlocated = math.Max(0, w.Food-f.Located)
+	f.Stores = analyzeFoodStores(w, a)
 	for _, lot := range w.FoodStocks {
 		if lot.Amount <= 1e-7 || !goodsSourceOpen(w, a, lot) {
 			continue
@@ -239,8 +243,11 @@ func validateFood(w *World) error {
 		}
 		seen[foodOrigin{s.Origin, s.Kind}] = true
 		switch s.Kind {
-		case "farm":
-			if w.TileAt(s.Origin).Building != "farm" {
+		case "farm", "foodStore":
+			if s.Kind == "foodStore" && s.Amount > foodStoreLimits(w.TileAt(s.Origin)).Capacity+1e-6 {
+				return fmt.Errorf("food store over capacity")
+			}
+			if w.TileAt(s.Origin).Building != Key(s.Kind) {
 				return fmt.Errorf("food farm origin no longer exists")
 			}
 		case "border":
@@ -259,10 +266,10 @@ func validateFood(w *World) error {
 	if r == nil {
 		return nil
 	}
-	if !nonnegative(r.Requested, r.Delivered, r.UnlocatedUsed, r.Unmet, r.Lost) || !finite(r.Requested) || !finite(r.Delivered) || !finite(r.UnlocatedUsed) || !finite(r.Unmet) || !finite(r.Lost) || math.Abs(r.Requested-r.Delivered-r.UnlocatedUsed-r.Unmet) > 1e-6 {
+	if !nonnegative(r.Requested, r.Delivered, r.UnlocatedUsed, r.Unmet, r.Lost, r.Stored) || !finite(r.Requested) || !finite(r.Delivered) || !finite(r.UnlocatedUsed) || !finite(r.Unmet) || !finite(r.Lost) || !finite(r.Stored) || math.Abs(r.Requested-r.Delivered-r.UnlocatedUsed-r.Unmet) > 1e-6 {
 		return fmt.Errorf("invalid food ledger")
 	}
-	if len(r.Homes) > w.CellCount() || len(r.RoadPasses) > w.CellCount() || len(r.Movements) > 120 {
+	if len(r.Homes) > w.CellCount() || len(r.RoadPasses) > w.CellCount() || len(r.Movements) > 120 || len(r.ByStore) > w.CellCount() {
 		return fmt.Errorf("invalid food report size")
 	}
 	requested, delivered, unlocated := 0.0, 0.0, 0.0
@@ -282,10 +289,24 @@ func validateFood(w *World) error {
 			return fmt.Errorf("invalid food road passes")
 		}
 	}
-	sampled := 0.0
+	stored := 0.0
+	for i, n := range r.ByStore {
+		if !w.validTile(i) || !finite(n) || n < 0 || n > 1e12 {
+			return fmt.Errorf("invalid food store receipts")
+		}
+		stored += n
+	}
+	if math.Abs(stored-r.Stored) > 1e-6 {
+		return fmt.Errorf("food store receipts do not reconcile")
+	}
+	sampled, sampledStorage := 0.0, 0.0
 	for _, m := range r.Movements {
-		sampled += m.Amount
-		if !w.validTile(m.From) || !w.validTile(m.To) || m.Purpose != "food" || !finite(m.Amount) || m.Amount <= 0 || !finite(m.Minutes) || m.Minutes < 0 || len(m.Path) == 0 || len(m.Path) > w.CellCount() {
+		if m.Purpose == "food storage" {
+			sampledStorage += m.Amount
+		} else {
+			sampled += m.Amount
+		}
+		if !w.validTile(m.From) || !w.validTile(m.To) || (m.Purpose != "food" && m.Purpose != "food storage") || !finite(m.Amount) || m.Amount <= 0 || !finite(m.Minutes) || m.Minutes < 0 || len(m.Path) == 0 || len(m.Path) > w.CellCount() {
 			return fmt.Errorf("invalid food movement")
 		}
 		for j, i := range m.Path {
@@ -294,7 +315,7 @@ func validateFood(w *World) error {
 			}
 		}
 	}
-	if sampled > r.Delivered+1e-6 || math.Abs(w.Last.FoodConsumption-r.Delivered-r.UnlocatedUsed) > 1e-6 {
+	if sampled > r.Delivered+1e-6 || sampledStorage > r.Stored+1e-6 || math.Abs(w.Last.FoodConsumption-r.Delivered-r.UnlocatedUsed) > 1e-6 {
 		return fmt.Errorf("food deliveries do not reconcile")
 	}
 	return nil

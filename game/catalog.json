@@ -130,6 +130,16 @@
       "sector": "agriculture",
       "hint": "Produces 24 food/month. Needs road, power and water."
     },
+    "foodStore": {
+      "name": "Food store",
+      "cost": 600,
+      "upkeep": 3,
+      "color": "#94ba79",
+      "sector": "transport",
+      "foodCapacity": 240,
+      "foodHandling": 48,
+      "hint": "Stores 240 food; collects up to 48 farm surplus/month after households eat. Needs local road, power, water and sewage. Supplies homes during farm-route interruptions. Removing it destroys its stored food."
+    },
     "power": {
       "name": "Power plant",
       "cost": 1800,
@@ -632,7 +642,8 @@
       "dezone"
     ],
     "Food": [
-      "farm"
+      "farm",
+      "foodStore"
     ],
     "Direct build": [
       "home",
