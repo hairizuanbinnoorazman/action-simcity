@@ -652,7 +652,24 @@ func traceJourney(tree *routeTree, front int) ([]int, []string, []string) {
 	}
 	return path, lines, boardings
 }
+
+// One monthly pass has fixed infrastructure, service settings and analysis.
+// Population and seat reservations may change; each allocation keeps its own
+// job/seat searches while sharing only this immutable infrastructure graph.
+type transportWorkspace struct {
+	world    *World
+	analysis *Analysis
+	network  *routeNetwork
+}
+
 func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string]int) (*TransportReport, map[int]int) {
+	var booked map[string]int
+	if len(immigration) > 0 {
+		booked = immigration[0]
+	}
+	return planTransport(w, a, growth, booked, nil)
+}
+func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, workspace *transportWorkspace) (*TransportReport, map[int]int) {
 	jobs := make([]int, len(a.Groups))
 	hasJobs := false
 	for i, g := range a.Groups {
@@ -663,10 +680,7 @@ func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string
 	positions := a.Jobs
 	r := &TransportReport{JobPositions: &positions, WorkersByComponent: map[int]int{}, Lines: []RouteLineStats{}, Journeys: []Journey{}}
 	for i, l := range a.Lines {
-		reserved := 0
-		if len(immigration) > 0 {
-			reserved = minInt(l.Capacity*2, maxInt(0, immigration[0][l.ID]))
-		}
+		reserved := minInt(l.Capacity*2, maxInt(0, booked[l.ID]))
 		slots[l.ID] = l.Capacity*2 - reserved
 		lineIndex[l.ID] = i
 		r.OperatingCost += l.OperatingCost
@@ -697,7 +711,13 @@ func PlanTransport(w *World, a *Analysis, growth bool, immigration ...map[string
 		r.Unserved = r.Requested
 		return r, supported
 	}
-	network := newRouteNetwork(w, a)
+	if workspace == nil {
+		workspace = &transportWorkspace{}
+	}
+	if workspace.world != w || workspace.analysis != a {
+		*workspace = transportWorkspace{world: w, analysis: a, network: newRouteNetwork(w, a)}
+	}
+	network := workspace.network
 	trees := []routeTree{{}, {}, {}}
 	buildTrees := func() {
 		for i, mode := range []string{"walk", "bike", "car"} {

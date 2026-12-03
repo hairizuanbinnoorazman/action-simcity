@@ -208,25 +208,63 @@ func emptyFlow() flowResult {
 	return flowResult{map[int]float64{}, map[int]float64{}, map[int]float64{}}
 }
 
+// Supported maps have fewer than 2^31 graph nodes/edges. Compact indices reduce
+// flow traversal memory traffic; capacities and all flow arithmetic stay float64.
 type flowGraph struct {
-	head, to, next                 []int
+	offsets, adjacent              []int32
+	adjacencyDirty                 bool
+	nodeCount                      int
+	to                             []int32
 	capacity                       []float64
-	level, queue, arc, nodes, path []int
+	level, queue, arc, nodes, path []int32
 	limit                          []float64
 }
 
-func (f *flowGraph) node() int { f.head = append(f.head, -1); return len(f.head) - 1 }
+func (f *flowGraph) node() int {
+	f.adjacencyDirty = true
+	node := f.nodeCount
+	f.nodeCount++
+	return node
+}
 func (f *flowGraph) edge(from, to int, capacity float64) int {
+	f.adjacencyDirty = true
 	i := len(f.to)
-	f.to = append(f.to, to, from)
-	f.next = append(f.next, f.head[from], f.head[to])
+	f.to = append(f.to, int32(to), int32(from))
 	f.capacity = append(f.capacity, capacity, 0)
-	f.head[from] = i
-	f.head[to] = i + 1
 	return i
 }
+
+// Flatten in the original linked-list order, once per topology. Priority and
+// storage passes change capacities only; newly appended edges rebuild the view.
+func (f *flowGraph) prepareAdjacency() {
+	if !f.adjacencyDirty {
+		return
+	}
+	f.offsets = resizeBuffer(f.offsets, f.nodeCount+1)
+	clear(f.offsets)
+	// The opposite residual edge stores this edge's source endpoint.
+	for e := range f.to {
+		f.offsets[f.to[e^1]+1]++
+	}
+	for i := 1; i < len(f.offsets); i++ {
+		f.offsets[i] += f.offsets[i-1]
+	}
+	f.adjacent = resizeBuffer(f.adjacent, len(f.to))
+	f.arc = resizeBuffer(f.arc, f.nodeCount)
+	copy(f.arc, f.offsets[:f.nodeCount])
+	// Descending edge IDs exactly match the former head/next insertion order.
+	for e := len(f.to) - 1; e >= 0; e-- {
+		from := f.to[e^1]
+		at := f.arc[from]
+		f.adjacent[at] = int32(e)
+		f.arc[from]++
+	}
+	f.adjacencyDirty = false
+}
 func (f *flowGraph) max(source, sink int) float64 {
-	n := len(f.head)
+	f.prepareAdjacency()
+	offsets, adjacent := f.offsets, f.adjacent
+	n := f.nodeCount
 	f.level = resizeBuffer(f.level, n)
 	f.queue = resizeBuffer(f.queue, n)
 	f.arc = resizeBuffer(f.arc, n)
@@ -241,13 +279,14 @@ func (f *flowGraph) max(source, sink int) float64 {
 		}
 		level[source] = 0
 		tail := 1
-		queue[0] = source
+		queue[0] = int32(source)
 		for q := 0; q < tail; q++ {
 			u := queue[q]
 			if level[sink] >= 0 && level[u] >= level[sink] {
 				break
 			}
-			for e := f.head[u]; e >= 0; e = f.next[e] {
+			for p := offsets[u]; p < offsets[u+1]; p++ {
+				e := adjacent[p]
 				v := f.to[e]
 				if f.capacity[e] > 1e-8 && level[v] < 0 {
 					level[v] = level[u] + 1
@@ -259,17 +298,17 @@ func (f *flowGraph) max(source, sink int) float64 {
 		if level[sink] < 0 {
 			break
 		}
-		copy(arc, f.head)
+		copy(arc, offsets[:n])
 		depth := 0
-		nodes[0] = source
+		nodes[0] = int32(source)
 		limit[0] = 1e18
 		for depth >= 0 {
 			u := nodes[depth]
-			if u == sink {
+			if u == int32(sink) {
 				amount := limit[depth]
 				firstSaturated := -1
 				for j := 0; j < depth; j++ {
-					e := path[j]
+					e := adjacent[path[j]]
 					f.capacity[e] -= amount
 					f.capacity[e^1] += amount
 					// Every edge on this prefix lost the same amount, so its minimum
@@ -282,26 +321,32 @@ func (f *flowGraph) max(source, sink int) float64 {
 				total += amount
 				if firstSaturated >= 0 {
 					depth = firstSaturated
-					arc[nodes[depth]] = f.next[path[depth]]
+					arc[nodes[depth]] = path[depth] + 1
 				} else {
 					depth = 0
 				}
 				continue
 			}
-			e := arc[u]
-			for e >= 0 && (f.capacity[e] <= 1e-8 || level[f.to[e]] != level[u]+1) {
-				e = f.next[e]
+			p := arc[u]
+			end := offsets[u+1]
+			for p < end {
+				e := adjacent[p]
+				if f.capacity[e] > 1e-8 && level[f.to[e]] == level[u]+1 {
+					break
+				}
+				p++
 			}
-			arc[u] = e
-			if e < 0 {
+			arc[u] = p
+			if p >= end {
 				level[u] = -1
 				if depth == 0 {
 					break
 				}
 				depth--
-				arc[nodes[depth]] = f.next[path[depth]]
+				arc[nodes[depth]] = path[depth] + 1
 			} else {
-				path[depth] = e
+				path[depth] = p
+				e := adjacent[p]
 				nodes[depth+1] = f.to[e]
 				limit[depth+1] = math.Min(limit[depth], f.capacity[e])
 				depth++
@@ -327,9 +372,9 @@ func utilityBuffer[T any](buffer []T, capacity int) []T {
 }
 func (s *utilityWorkspace) reset(nodes, edges, count int) *flowGraph {
 	f := &s.graph
-	f.head = utilityBuffer(f.head, nodes)
+	f.nodeCount = 0
+	f.offsets = utilityBuffer(f.offsets, nodes+1)
 	f.to = utilityBuffer(f.to, edges)
-	f.next = utilityBuffer(f.next, edges)
 	f.capacity = utilityBuffer(f.capacity, edges)
 	s.inputs = resizeBuffer(s.inputs, count)
 	s.outputs = resizeBuffer(s.outputs, count)

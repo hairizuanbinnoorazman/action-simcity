@@ -59,7 +59,8 @@ func Step(w *World) *Analysis {
 	}
 	w.Food += foodProduction
 	w.Goods += goodsProduction
-	_, growthAccess := PlanTransport(w, a, true)
+	transportWork := &transportWorkspace{}
+	_, growthAccess := planTransport(w, a, true, nil, transportWork)
 	wanted := map[int]int{}
 	projected := a.Population
 	for i := range w.Tiles {
@@ -110,7 +111,7 @@ func Step(w *World) *Analysis {
 	}
 	var currentTransport *TransportReport
 	if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
-		currentTransport, _ = PlanTransport(w, a, false)
+		currentTransport, _ = planTransport(w, a, false, nil, transportWork)
 	}
 	immigration := AllocateImmigration(w, a, wanted, movement, currentTransport)
 	population := Population(w)
@@ -152,7 +153,7 @@ func Step(w *World) *Analysis {
 	if currentTransport != nil && immigration.Settled == 0 && !foodShortage {
 		transport = currentTransport
 	} else {
-		transport, _ = PlanTransport(w, a, false, immigration.TransitBoardings)
+		transport, _ = planTransport(w, a, false, immigration.TransitBoardings, transportWork)
 	}
 	transport.Fares += immigration.TransitFares
 	transport.ImmigrationPasses = immigration.RoadPasses

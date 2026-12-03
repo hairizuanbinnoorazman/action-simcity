@@ -169,22 +169,52 @@ func recordGoodsMovement(r *GoodsReport, from, to int, amount float64, purpose s
 // Reuse Dijkstra scratch across deliveries. Every building frontage is seeded,
 // including 2x2 gateways; border-road endpoints are road cells themselves.
 type goodsRouter struct {
-	car           bool
-	costs         []float64
-	costsCar      bool
-	w             *World
-	dist          []float64
-	prev          []int
-	targets       []bool
-	labels        []int
-	originsOnRoad []int
-	frontages     map[int][]int
-	heap          routeHeap
+	touched, targetCells, originCells []int
+	car                               bool
+	costs                             []float64
+	costsCar                          bool
+	w                                 *World
+	dist                              []float64
+	prev                              []int
+	targets                           []bool
+	labels                            []int
+	originsOnRoad                     []int
+	frontages                         map[int][]int
+	heap                              routeHeap
 }
 
 func newGoodsRouter(w *World) *goodsRouter {
-	return &goodsRouter{w: w, dist: make([]float64, w.CellCount()), prev: make([]int, w.CellCount()), targets: make([]bool, w.CellCount()), originsOnRoad: make([]int, w.CellCount()), frontages: map[int][]int{}}
+	r := &goodsRouter{w: w, dist: make([]float64, w.CellCount()), prev: make([]int, w.CellCount()), targets: make([]bool, w.CellCount()), originsOnRoad: make([]int, w.CellCount()), frontages: map[int][]int{}}
+	for i := range r.dist {
+		r.dist[i] = math.Inf(1)
+		r.prev[i] = -1
+		r.originsOnRoad[i] = -1
+	}
+	return r
 }
+
+// Only cells touched by the prior search need their scratch cleared. Targets
+// and stock-origin indices have separate lifetimes; neither survives a query.
+func (r *goodsRouter) resetSearch() {
+	for _, i := range r.touched {
+		r.dist[i] = math.Inf(1)
+		r.prev[i] = -1
+	}
+	r.touched = r.touched[:0]
+	for _, i := range r.targetCells {
+		r.targets[i] = false
+	}
+	r.targetCells = r.targetCells[:0]
+	r.heap = r.heap[:0]
+}
+func (r *goodsRouter) visit(i int, cost float64, previous int) {
+	if math.IsInf(r.dist[i], 1) {
+		r.touched = append(r.touched, i)
+	}
+	r.dist[i] = cost
+	r.prev[i] = previous
+}
+
 func goodsEntrances(w *World, at int) []int {
 	if IsRoad(w.Tiles[at].Road) && w.Tiles[at].Building == "" {
 		return []int{at}
@@ -268,18 +298,13 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 	if !connected {
 		return nil, 0
 	}
-	for i := range r.dist {
-		r.dist[i] = math.Inf(1)
-		r.prev[i] = -1
-		r.targets[i] = false
-	}
-	r.heap = r.heap[:0]
+	r.resetSearch()
 	for _, i := range ends {
 		r.targets[i] = true
+		r.targetCells = append(r.targetCells, i)
 	}
 	for _, i := range starts {
-		r.dist[i] = r.stepCost(i)
-		r.prev[i] = i
+		r.visit(i, r.stepCost(i), i)
 		r.heap.push(heapEntry{r.dist[i], i})
 	}
 	for r.heap.Len() > 0 {
@@ -301,8 +326,7 @@ func (r *goodsRouter) path(from, to int) ([]int, float64) {
 			}
 			next := cur.cost + r.stepCost(nb)
 			if next < r.dist[nb] {
-				r.dist[nb] = next
-				r.prev[nb] = cur.node
+				r.visit(nb, next, cur.node)
 				r.heap.push(heapEntry{next, nb})
 			}
 		}
@@ -416,9 +440,10 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	if r.labels == nil {
 		r.labels, _ = RoadComponents(r.w)
 	}
-	for i := range r.originsOnRoad {
+	for _, i := range r.originCells {
 		r.originsOnRoad[i] = -1
 	}
+	r.originCells = r.originCells[:0]
 	candidates := false
 	for j, lot := range r.w.GoodsStocks {
 		if lot.Amount <= 1e-7 || (onlyOrigin >= 0 && lot.Origin != onlyOrigin) || !goodsSourceOpen(r.w, a, lot) {
@@ -432,6 +457,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 				if r.labels[start] == r.labels[end] {
 					if r.originsOnRoad[start] < 0 {
 						r.originsOnRoad[start] = j
+						r.originCells = append(r.originCells, start)
 					}
 					candidates = true
 					break
@@ -442,14 +468,9 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	if !candidates {
 		return -1, nil, 0
 	}
-	for i := range r.dist {
-		r.dist[i] = math.Inf(1)
-		r.prev[i] = -1
-	}
-	r.heap = r.heap[:0]
+	r.resetSearch()
 	for _, end := range ends {
-		r.dist[end] = r.stepCost(end)
-		r.prev[end] = end
+		r.visit(end, r.stepCost(end), end)
 		r.heap.push(heapEntry{r.dist[end], end})
 	}
 	for r.heap.Len() > 0 {
@@ -470,8 +491,7 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 			}
 			next := cur.cost + r.stepCost(nb)
 			if next < r.dist[nb] {
-				r.dist[nb] = next
-				r.prev[nb] = cur.node
+				r.visit(nb, next, cur.node)
 				r.heap.push(heapEntry{next, nb})
 			}
 		}
