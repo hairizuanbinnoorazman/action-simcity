@@ -544,7 +544,7 @@ function trafficPanel() {
   } else text+='<p class="description">Advance a month to measure actual car commutes, operated public fleets and sourced freight.</p>';
   const roadServices=analysis.lines.filter(l=>['bus','brt','tram'].includes(l.mode));
   if(roadServices.length)text+='<h3>Road service utilization</h3><p class="description">Empty operated vehicles still use road capacity. Compare last-month rides with the current fleet before adding vehicles.</p>';
-  for(const l of roadServices){const stats=world.last.transport?.lines?.find(s=>s.id===l.id);text+=`<div class="ledger">${escHtml(l.mode.toUpperCase())} · current fleet ${l.fleet}<br>${stats?`Last month: ${trafficFmt(stats.passengers)} rides / ${trafficFmt(stats.capacity)} ride budget`:'No completed-month service yet'}${stats&&stats.passengers===0?'<br>No riders last month: consider a smaller fleet or compare housing commutes.':''}<br><button data-traffic-fleet="${escHtml(l.id)}">Adjust fleet in City guide</button></div>`;}
+  for(const l of roadServices){const stats=world.last.transport?.lines?.find(s=>s.id===l.id);text+=`<div class="ledger">${escHtml(l.mode.toUpperCase())} · current fleet ${l.fleet}<br>${stats?`Last month: ${trafficFmt(stats.passengers)} rides / ${trafficFmt(stats.capacity)} ride budget`:'No completed-month service yet'}${stats&&stats.passengers===0?'<br>No riders last month: consider a smaller fleet or compare housing commutes.':''}<br><button data-traffic-fleet="${escHtml(l.id)}">Adjust fleet in City guide</button> <button data-traffic-order="${escHtml(l.id)}">Edit stop order</button></div>`;}
   if(!roadServices.length&&((r?.before.public||0)>0||(r?.after.public||0)>0))text+='<div class="alert">Earlier public-service demand is still draining. No bus/tram service is currently available; check stops, depot, tracks and utilities.</div>';
   text+=facilityIssues(['busStop','busDepot','stationTram']);
   if(trafficUnits(a?.pendingCancelled)>0)text+=`<div class="alert">${trafficFmt(trafficUnits(a.pendingCancelled))} capacity units of demand cancelled by road removal; included in the next month’s ledger.</div>`;
@@ -713,12 +713,14 @@ function restoreDrafts(state) {
 
 function serviceLabel(line) {
   const coordinate=i=>`(${i%SIZE}, ${Math.floor(i/SIZE)})`;
-  return `${line.mode.toUpperCase()} ${coordinate(line.stations[0])} → ${coordinate(line.stations.at(-1))}`;
+  const anchor=line.stations.reduce((a,b)=>Math.min(a,b));
+  return `${line.mode.toUpperCase()} service ${coordinate(anchor)}`;
 }
-function focusTransitControls(id) {
+function focusTransitControls(id, order=false) {
   document.querySelector('[data-panel="guide"]').click();
   const card=[...document.querySelectorAll('[data-line]')].find(c=>c.dataset.line===id);
-  card?.scrollIntoView({block:'nearest'});card?.querySelector('[data-config="fleet"]')?.focus();
+  if(order&&card){const details=card.querySelector('details');if(details){details.open=true;openDisclosures.add(details.dataset.disclosure);details.querySelector('summary')?.focus();}}
+  card?.scrollIntoView({block:'nearest'});if(!order)card?.querySelector('[data-config="fleet"]')?.focus();
 }
 function completedStorageFlows(current) {
   const previous=world.last.utilities;
@@ -1151,6 +1153,7 @@ function renderPanel() {
   }
   restoreDrafts(focusState);
   document.querySelectorAll('[data-traffic-fleet]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficFleet));
+  document.querySelectorAll('[data-traffic-order]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficOrder,true));
   document.querySelectorAll('[data-traffic-tile]').forEach(b=>b.onclick=()=>{setTool('inspect');selected=Number(b.dataset.trafficTile);camera={x:selected%SIZE+.5,y:Math.floor(selected/SIZE)+.5};$('overlay').value='traffic';userOverlay='traffic';autoOverlayActive=false;renderOverlayLegend();focusInspector();});
   document.querySelectorAll('details[data-disclosure]').forEach(d=>{d.open=openDisclosures.has(d.dataset.disclosure);});
   document.querySelectorAll('[data-incident]').forEach(button => {
@@ -1364,6 +1367,7 @@ function renderInspector() {
     (t.building === 'home' ? arrivalRouteMarkup(anchor) + commuteMarkup(anchor) : '') +
     ((t.building === 'expo' || t.building === 'concert') && s?.active ? `<div class="inline-actions">${bookedEv ? `<button disabled>Booked for M${world.month + 1}</button><button id="insp-cancel-event">Cancel (50% refund)</button>` : `<button id="insp-book-event">Schedule ${t.building} ($${eventCost})</button>`}</div>` : '');
   document.querySelectorAll('[data-traffic-fleet]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficFleet));
+  document.querySelectorAll('[data-traffic-order]').forEach(b=>b.onclick=()=>focusTransitControls(b.dataset.trafficOrder,true));
   document.querySelectorAll('[data-arrival-route]').forEach(b=>b.onclick=()=>{
     const home=Number(b.dataset.arrivalRoute),journey=world.last.immigration?.journeys.find(j=>j.home===home);if(!journey)return;
     const wasShown=arrivalPreview?.home===home&&arrivalPreview.revision===runtime.revision&&arrivalPreview.instance===runtime.instance;
