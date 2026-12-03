@@ -18,3 +18,8 @@ Pressure/elevation, aquifers, river sources, contamination, treatment quality/sl
 
 
 Factory-load follow-up (2026-12-03): industrial water requests now scale from 25% standby to 100% with storage-supported planned output. Sewage demand continues to follow actually delivered water. Idle factories retain service needs; missing delivery can prevent operation. This adds no pressure, aquifer or treatment-quality model. See [industry](06-industry-and-trade.md).
+
+
+## Stable report aggregation (2026-12-03)
+
+Water delivered/charged and sewage treated now sum in the existing deterministic demand/storage order, alongside the power-report correction described in the energy checkpoint. Utility flow and per-building allocations remain unchanged; the change removes map-iteration rounding variation in aggregate reporting. Dense/sparse fractional-load and storage tests verify exactly repeatable analysis, conservation and unchanged city state. Two repeated populated 256 × 256 save states matched completely after six updates; this is bounded same-build evidence rather than a universal determinism or scale-performance claim.
