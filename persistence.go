@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 func isTrackKey(k Key) bool {
@@ -280,6 +281,28 @@ func ValidateWorld(w *World) error {
 	for id, c := range w.TransitConfig {
 		if !linePattern.MatchString(id) || c.Fleet < 0 || c.Fleet > 8 || c.Fare < 0 || c.Fare > 10 {
 			return bad("transit service")
+		}
+	}
+
+	if len(w.LineOrders) > w.CellCount() {
+		return bad("transit stop orders")
+	}
+	totalOrdered := 0
+	for id, order := range w.LineOrders {
+		totalOrdered += len(order)
+		if !linePattern.MatchString(id) || len(order) < 2 || len(order) > w.CellCount() || totalOrdered > w.CellCount()*7 {
+			return bad("transit stop order")
+		}
+		anchor, err := strconv.Atoi(id[strings.IndexByte(id, ':')+1:])
+		if err != nil || !w.validTile(anchor) {
+			return bad("transit stop order anchor")
+		}
+		seen := map[int]bool{}
+		for _, stop := range order {
+			if !w.validTile(stop) || seen[stop] {
+				return bad("transit stop order")
+			}
+			seen[stop] = true
 		}
 	}
 	if w.Neighbors == nil {

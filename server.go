@@ -47,6 +47,7 @@ type Placement struct {
 	Tool string `json:"tool"`
 }
 type Command struct {
+	Stops            []int           `json:"stops,omitempty"`
 	MapSize          int             `json:"mapSize,omitempty"`
 	Density          int             `json:"density,omitempty"`
 	Type             string          `json:"type"`
@@ -328,6 +329,8 @@ func (e *Engine) execute(cmd Command) commandReply {
 		runtime.TickMS = float64(time.Since(started).Microseconds()) / 1000
 		result = success("Month advanced by the Go server.")
 		stepped = true
+	case "line-order":
+		result = ConfigureLineOrder(next, cmd.ID, cmd.Stops)
 	case "line":
 		result = ConfigureLine(next, cmd.ID, cmd.Fleet, cmd.Fare)
 	case "civic":

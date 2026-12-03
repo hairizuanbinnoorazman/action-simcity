@@ -132,6 +132,7 @@ type World struct {
 	CivicBudget          map[string]int        `json:"civicBudget"`
 	Incidents            []Incident            `json:"incidents"`
 	TransitConfig        map[string]LineConfig `json:"transitConfig"`
+	LineOrders           map[string][]int      `json:"lineOrders,omitempty"`
 	Shipments            []Shipment            `json:"shipments"`
 	Neighbors            map[string]float64    `json:"neighbors"`
 	History              []History             `json:"history"`
@@ -315,6 +316,12 @@ func (w *World) Clone() *World {
 	}
 	c.CivicBudget = copyMap(w.CivicBudget)
 	c.TransitConfig = copyMap(w.TransitConfig)
+	if w.LineOrders != nil {
+		c.LineOrders = make(map[string][]int, len(w.LineOrders))
+		for id, order := range w.LineOrders {
+			c.LineOrders[id] = append([]int{}, order...)
+		}
+	}
 	c.Neighbors = copyMap(w.Neighbors)
 	c.PolicyPrograms = copyMap(w.PolicyPrograms)
 	c.Shipments = append([]Shipment{}, w.Shipments...)

@@ -202,6 +202,7 @@ func reverseInts(a []int) {
 func CompleteLine(w *World, mode string, stations []int) Line {
 	sort.Ints(stations)
 	id := fmt.Sprintf("%s:%d", mode, stations[0])
+	stations = orderedLineStops(w, id, stations)
 	config, ok := w.TransitConfig[id]
 	if !ok {
 		config = LineConfig{1, 1}
@@ -232,6 +233,9 @@ func CompleteLine(w *World, mode string, stations []int) Line {
 
 func CompleteBusLine(w *World, stops []int) Line {
 	sort.Ints(stops)
+	anchor := stops[0]
+	id := fmt.Sprintf("bus:%d", anchor)
+	stops = orderedLineStops(w, id, stops)
 	legs := []Leg{}
 	fullPath := []int{}
 	brtCells, totalCells := 0, 0
@@ -258,10 +262,9 @@ func CompleteBusLine(w *World, stops []int) Line {
 		mode = "brt"
 	}
 	// Keep line ID stable as bus:<firstStop> even when promoted to BRT so config, ridership history & highlight never break!
-	id := fmt.Sprintf("bus:%d", stops[0])
 	config, ok := w.TransitConfig[id]
 	if !ok {
-		if prev, has := w.TransitConfig[fmt.Sprintf("brt:%d", stops[0])]; has {
+		if prev, has := w.TransitConfig[fmt.Sprintf("brt:%d", anchor)]; has {
 			config = prev
 		} else {
 			config = LineConfig{1, 1}
@@ -300,6 +303,7 @@ func CompleteBusLine(w *World, stops []int) Line {
 func CompleteFerryLine(w *World, terminals []int) Line {
 	sort.Ints(terminals)
 	id := fmt.Sprintf("ferry:%d", terminals[0])
+	terminals = orderedLineStops(w, id, terminals)
 	config, ok := w.TransitConfig[id]
 	if !ok {
 		config = LineConfig{1, 1}
@@ -868,4 +872,62 @@ func planTransport(w *World, a *Analysis, growth bool, booked map[string]int, wo
 		r.MeanMinutes = weightedTime / float64(r.Served)
 	}
 	return r, supported
+}
+
+// Retain the saved relative order of available stops; newly available stops
+// append in default grid order. Outages do not erase the player's preference.
+func orderedLineStops(w *World, id string, available []int) []int {
+	preference := w.LineOrders[id]
+	if len(preference) == 0 {
+		return available
+	}
+	remaining := make(map[int]bool, len(available))
+	for _, stop := range available {
+		remaining[stop] = true
+	}
+	result := make([]int, 0, len(available))
+	for _, stop := range preference {
+		if remaining[stop] {
+			result = append(result, stop)
+			delete(remaining, stop)
+		}
+	}
+	for _, stop := range available {
+		if remaining[stop] {
+			result = append(result, stop)
+			delete(remaining, stop)
+		}
+	}
+	return result
+}
+
+func ConfigureLineOrder(w *World, id string, stops []int) Result {
+	for _, line := range Analyze(w).Lines {
+		if line.ID != id {
+			continue
+		}
+		if len(stops) == 0 {
+			delete(w.LineOrders, id)
+			return success("Automatic stop order restored.")
+		}
+		if len(stops) != len(line.Stations) {
+			return failure("Include every currently available stop exactly once.")
+		}
+		remaining := make(map[int]bool, len(line.Stations))
+		for _, stop := range line.Stations {
+			remaining[stop] = true
+		}
+		for _, stop := range stops {
+			if !remaining[stop] {
+				return failure("Include every currently available stop exactly once.")
+			}
+			delete(remaining, stop)
+		}
+		if w.LineOrders == nil {
+			w.LineOrders = map[string][]int{}
+		}
+		w.LineOrders[id] = append([]int{}, stops...)
+		return success("Stop order updated. Review round-trip time and compare home commutes; advance a month to measure rides.")
+	}
+	return failure("This service is unavailable. Restore its stops and connections before editing the order.")
 }
