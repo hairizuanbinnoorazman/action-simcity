@@ -340,7 +340,8 @@ function focusInspector(scroll = true) {
   if (!scroll) return;
   const box = $('inspector-box');
   if (box) {
-    ($('inspector').querySelector('.store-summary') || box).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const summary=$('inspector').querySelector('.store-summary');
+    (summary || box).scrollIntoView({ behavior: 'smooth', block: summary?'center':'nearest' });
     box.classList.add('flash');
     clearTimeout(inspectorFlashTimer);
     inspectorFlashTimer = setTimeout(() => box.classList.remove('flash'), 900);
