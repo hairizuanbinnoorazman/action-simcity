@@ -571,13 +571,15 @@ const fmtMoney = n => {
   return r < 0 ? '−$' + Math.abs(r).toLocaleString() : '$' + r.toLocaleString();
 };
 function renderStats() {
+  const foodUnmet=world.last.foodLogistics?.unmet||0;
   $('stats').innerHTML = [
     ['TREASURY', fmtMoney(world.money), world.money < 0 ? 'negative' : 'accent', 'Available city funds'],
     ['RESIDENTS', fmt(analysis.population), '', 'Total living residents'],
     ['JOBS · LIVE', fmt(analysis.jobs), '', 'Current operational job positions; employment in City care describes last month'],
-    ['FOOD', fmt(world.food), '', 'Stored city food units'],
+    ['FOOD · STORED', fmt(world.food), foodUnmet>1e-7?'negative':'', 'Total food across all origins; stock may be stranded. '+(foodUnmet>1e-7?foodFmt(foodUnmet)+' food unmet in completed month '+world.month:'Household supply is shown in City guide')],
     ['GOODS', fmt(world.goods), '', 'Available goods; excludes reserved train cargo and freight terminal stores']
-  ].map(([l, v, c, tip]) => `<div class="stat" title="${escHtml(tip)}"><small>${l}</small><b class="${c}">${v}</b></div>`).join('');
+  ].map(([l, v, c, tip]) => `<div class="stat" title="${escHtml(tip)}"><small>${l}</small><b class="${c}">${v}</b>${l==='FOOD · STORED'&&foodUnmet>1e-7?`<button id="food-shortage" class="food-shortage" aria-label="Inspect ${foodFmt(foodUnmet)} food unmet in completed month ${world.month}">SHORTAGE · M${world.month}</button>`:''}</div>`).join('');
+  if($('food-shortage'))$('food-shortage').onclick=()=>{setTool('inspect');document.querySelector('[data-panel="guide"]').click();const section=document.querySelector('.food-logistics'),details=section?.querySelector('[data-disclosure="food-shortages"]');if(details){details.open=true;openDisclosures.add(details.dataset.disclosure);}section?.scrollIntoView({block:'start'});};
   $('date').textContent = `MONTH ${world.month}`;
   const net = Math.round(world.last.income - world.last.expense);
   $('balance').textContent = world.month ? (net === 0 ? '$0 last month' : `${net > 0 ? '+' : '−'}$${Math.abs(net).toLocaleString()} last month`) : 'No completed month';
@@ -701,7 +703,7 @@ function foodPanel() {
   if(stocks.length)text+='<details data-disclosure="food-stocks"><summary>Food stores by origin ('+stocks.length+')</summary>'+stocks.slice(0,16).map(s=>`<div class="ledger"><button data-incident="${s.origin}">${s.kind==='farm'?'Farm':'Border reserve'} (${s.origin%SIZE}, ${Math.floor(s.origin/SIZE)})</button> · ${foodFmt(s.amount)} food</div>`).join('')+(stocks.length>16?'<p>Inspect other farms for their stores.</p>':'')+'</details>';
   const holds=Object.entries(r?.homes||{}).filter(([,h])=>h.delivered+1e-7<h.need);
   if(holds.length)text+='<details data-disclosure="food-shortages"><summary>Homes with unmet food ('+holds.length+')</summary>'+holds.slice(0,12).map(([i,h])=>`<div class="ledger"><button data-incident="${i}">Home (${Number(i)%SIZE}, ${Math.floor(Number(i)/SIZE)})</button> · ${foodFmt(h.delivered)} / ${foodFmt(h.need)} food received</div>`).join('')+'</details>';
-  if(r?.movements.length)text+='<details data-disclosure="food-movements"><summary>Food delivery samples</summary>'+r.movements.slice(0,8).map(m=>`<div class="ledger">${foodFmt(m.amount)} food · <button data-incident="${m.from}">Source (${m.from%SIZE}, ${Math.floor(m.from/SIZE)})</button> → <button data-incident="${m.to}">Home (${m.to%SIZE}, ${Math.floor(m.to/SIZE)})</button><br>${m.path.length} road cells · ${m.minutes.toFixed(1)} min model time</div>`).join('')+'</details>';
+  if(r?.movements.length)text+='<details data-disclosure="food-movements"><summary>Food delivery samples</summary><p class="description">Existing residents receive meals first, then admitted newcomers. A home may have separate deliveries for these cohorts. Inspect Home total for its full completed-month receipts.</p>'+r.movements.slice(0,8).map(m=>`<div class="ledger">${foodFmt(m.amount)} food · <button data-incident="${m.from}">Source (${m.from%SIZE}, ${Math.floor(m.from/SIZE)})</button> → <button data-incident="${m.to}">Home total (${m.to%SIZE}, ${Math.floor(m.to/SIZE)})</button><br>${m.path.length} road cells · ${m.minutes.toFixed(1)} min model time</div>`).join('')+'</details>';
   return text+'</section>';
 }
 function foodInspector(anchor) {

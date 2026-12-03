@@ -535,7 +535,7 @@
       "name": "Bulldoze",
       "cost": 5,
       "color": "#e88c80",
-      "hint": "Removes a building first, then track, then road. No construction refund."
+      "hint": "Removes a building first, then track, then road. Underground utilities remain; remove cable, pipe or sewer separately in Utilities. No construction refund."
     },
     "inspect": {
       "name": "Inspect",

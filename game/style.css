@@ -18,6 +18,7 @@ header{height:76px;display:flex;align-items:center;padding:0 22px;border-bottom:
 .stat small{display:block;color:var(--muted);font-size:9px;letter-spacing:1.5px;margin-bottom:4px}
 .stat b{font:600 19px Manrope,system-ui}
 .stat b.accent{color:var(--accent)}
+.stat .food-shortage{display:block;padding:1px 4px;margin-top:2px;font-size:8px;line-height:1.2;color:#eb9a89;border-color:#9b6156;background:transparent;max-width:120px}
 .save-controls{display:flex;gap:5px;margin-left:10px;flex-wrap:wrap;justify-content:flex-end}
 .save-controls button,.save-controls select,.file-button{font-size:11px;padding:7px 8px}
 .file-button input{display:none}
