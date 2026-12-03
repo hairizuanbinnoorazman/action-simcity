@@ -881,6 +881,10 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 	if !candidates {
 		return -1, nil, 0
 	}
+	// Cache topology/costs once per router. Keep heap and predecessor IDs as
+	// physical tiles: the original neighbor order, tie breaks and floating-point
+	// addition order remain unchanged across dense and sparse maps.
+	graph := r.compactGraph()
 	r.resetSearch()
 	for _, end := range ends {
 		c := r.stepCost(end)
@@ -910,13 +914,11 @@ func (r *goodsRouter) nearest(a *Analysis, to int, purpose string, onlyOrigin in
 				return origin, path, cur.cost
 			}
 		}
-		ct := r.w.TileAt(cur.node)
-		for _, nb := range r.w.Adjacent(cur.node) {
-			nt := r.w.TilePtr(nb)
-			if nt == nil || !RoadConnection(ct, *nt) {
-				continue
-			}
-			next := cur.cost + r.stepCost(nb)
+		u := graph.nodeOf(cur.node)
+		for e := graph.adjOffset[u]; e < graph.adjOffset[u+1]; e++ {
+			v := int(graph.adj[e])
+			nb := graph.nodeToTile[v]
+			next := cur.cost + graph.cost[v]
 			if next < r.distOf(nb) {
 				r.visit(nb, next, cur.node)
 				r.heap.push(heapEntry{next, nb})

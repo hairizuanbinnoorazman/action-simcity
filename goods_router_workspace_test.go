@@ -67,7 +67,7 @@ func TestGoodsRouterSparseResetMatchesFreshQueries(t *testing.T) {
 					w.Goods = 100
 					fresh := newGoodsRouter(w)
 					fresh.car = car
-					origin, path, minutes := fresh.nearest(a, c.to, c.purpose, c.only)
+					origin, path, minutes := fresh.nearestReference(a, c.to, c.purpose, c.only)
 					got, route, elapsed := router.nearest(a, c.to, c.purpose, c.only)
 					if got != origin || !reflect.DeepEqual(route, path) {
 						t.Fatalf("stale origin/target state: origin %d/%d route %v/%v", got, origin, route, path)
