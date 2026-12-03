@@ -49,3 +49,10 @@ All grievance, event, labor, damage and recovery state runs in the Go backend an
 Farm output now consumes the same beginning-of-month agriculture allocation used by the labor model. Destination components share their agriculture staffing fraction across farms; these pooled fractional credits reconcile with sector employment, without adding a second set of commuter trips. New arrivals work from the following month, and final labor totals may change after population updates. The completed farm inspection reports the historical staffing share and resulting crop. Zero allocated agricultural workers means zero harvest.
 
 This is the first production staffing coupling: factory output, food-store handling and research still follow their existing service rules. Exact individual worker assignments, live next-month staffing forecasts and comprehensive facility staffing remain unfinished. Full native/race tests and browser regressions passed; an independent UI-only player verified road isolation, metro worker access, road recovery and saved staffing records, with no confirmed farming correctness failures. See the food checkpoint for evidence limits and remaining usability findings.
+
+
+## Industrial production coupling (2026-12-03)
+
+Factories now share the same beginning-of-month transport/labor allocation as farms. Their industrial employment fraction scales nominal output before storage clipping. Completed inspection distinguishes missing-worker output from storage-held output, and preserves fractional district staffing through save/load. A worker route cut or passenger-service suspension can stop new goods even when frontage and utilities remain ready; restoring access can restart production. Full stores retain job positions. Final employment after arrivals/departures may differ from the production snapshot.
+
+Factory utilities and emissions still follow the storage-based load ceiling, and food-store handling, laboratories and other services retain their existing service rules. Exact worker assignments, live next-month forecasts and comprehensive facility staffing remain unfinished; see the industry checkpoint for validation scope.
