@@ -190,3 +190,22 @@ func TestNearestCompactGraphMatchesOriginalGridSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestNearestSharedFrontageDoesNotBuildWholeRoadGraph(t *testing.T) {
+	w := starter(t)
+	put(t, w, 22, 65, "home")
+	farm, home := 63*Size+22, 65*Size+22
+	w.FoodStocks = []GoodsStock{{farm, "farm", 10}}
+	a := Analyze(w)
+	r, old := newGoodsRouter(w), newGoodsRouter(w)
+	r.food = true
+	old.food = true
+	i, path, cost := r.nearest(a, home, "food", -1)
+	j, expected, time := old.nearestReference(a, home, "food", -1)
+	if i != j || i < 0 || !reflect.DeepEqual(path, expected) || cost != time || len(path) != 1 {
+		t.Fatal("shared-frontage delivery changed", path, expected)
+	}
+	if r.compact != nil {
+		t.Fatal("zero-expansion delivery built a whole-network graph")
+	}
+}
