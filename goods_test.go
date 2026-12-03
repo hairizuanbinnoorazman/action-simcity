@@ -8,7 +8,7 @@ import (
 )
 
 func TestGoodsFactoryDeliveryRequiresRealRoute(t *testing.T) {
-	w := starter(t)
+	w := staffedFactoryCity(t)
 	w.Goods = 0
 	w.GoodsStocks = nil
 	factory, shop := 63*Size+23, 63*Size+26
@@ -27,7 +27,7 @@ func TestGoodsFactoryDeliveryRequiresRealRoute(t *testing.T) {
 	if w.Last.Goods.Delivered != 0 || len(w.Last.Goods.RoadPasses) != 0 || w.Last.Goods.Unmet != 3 {
 		t.Fatalf("cargo crossed disconnected roads: %+v", w.Last.Goods)
 	}
-	closeNumber(t, w.Goods, 17)
+	closeNumber(t, w.Goods, 7+w.Last.GoodsProduction)
 	put(t, w, 25, 64, "road")
 	Step(w)
 	if w.Last.Goods.Delivered != 3 {
@@ -328,7 +328,7 @@ func TestGoodsGatewaysDoNotExportAnonymousOrImportedStock(t *testing.T) {
 }
 
 func TestGoodsPurchasesPreferNearbyFactoryOverBorderStock(t *testing.T) {
-	w := starter(t)
+	w := staffedFactoryCity(t)
 	Step(w)
 	if len(w.Last.Goods.Movements) != 1 || w.Last.Goods.Movements[0].From != 63*Size+23 {
 		t.Fatal("distant border supply displaced reachable nearby production")

@@ -29,7 +29,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		}
 	}
 	transportWork := &transportWorkspace{}
-	harvest, harvestWorkers, harvestTransport := planFarmHarvest(w, a, transportWork)
+	staff, productionTransport := planProductionStaff(w, a, transportWork)
+	harvest, harvestWorkers := farmHarvestWithStaff(w, a, staff)
 	movement := NewMigration(a.Population)
 	beforeFood, beforeGoods := w.Food, w.Goods
 	upkeep, foodProduction, goodsProduction := 0.0, 0.0, 0.0
@@ -79,8 +80,17 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 			addFoodStock(w, i, "farm", produced)
 		case "factory":
 			f := a.Factories[i]
-			produced := f.Next
-			goods.Factories[i] = FactoryProduction{Before: f.Stored, Capacity: f.Capacity, Potential: f.Nominal, Produced: produced, Blocked: f.Nominal - produced}
+			factor := staff.fraction(a.Status[i].Component, "industry")
+			staffed := f.Nominal * factor
+			produced := math.Min(staffed, math.Max(0, f.Capacity-f.Stored))
+			goods.Factories[i] = FactoryProduction{
+				Before: f.Stored, Capacity: f.Capacity, Potential: f.Nominal,
+				Produced: produced, Blocked: staffed - produced,
+				Staffing: &FactoryStaffing{
+					Required: BuildingJobs(w, *t), Staff: float64(BuildingJobs(w, *t)) * factor,
+					Factor: factor, LaborBlocked: f.Nominal - staffed,
+				},
+			}
 			goodsProduction += produced
 			if produced > 0 {
 				if idx, ok := factoryStockIdx[i]; ok {
@@ -156,8 +166,8 @@ func stepWithTimings(w *World, pre *Analysis, timings *stepTimings) *Analysis {
 		mark = time.Now()
 	}
 	var currentTransport *TransportReport
-	if harvestTransport != nil && movement.Departed == 0 {
-		currentTransport = harvestTransport
+	if productionTransport != nil && movement.Departed == 0 {
+		currentTransport = productionTransport
 	} else if len(a.Lines) > 0 && (len(wanted) > 0 || (w.Immigration != nil && len(w.Immigration.Queue) > 0)) {
 		currentTransport, _ = planTransport(w, a, false, nil, transportWork)
 	}

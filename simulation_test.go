@@ -78,24 +78,13 @@ func TestReferenceParity(t *testing.T) {
 			raw, _ := json.Marshal(summary)
 			var normalized map[string]any
 			_ = json.Unmarshal(raw, &normalized)
-			// The historical JS model has unlimited output storage. This 12-month
-			// no-shop fixture now fills its factory at 60 instead of making 120.
-			// Its $2/good production revenue falls by $120 in total and $20
-			// in the last month. Keep every other parity field unchanged; native storage tests cover
-			// the new cap, sales recovery, density, research and rail collection.
-			if c.Name == "civic-research" {
-				c.Expected["goods"] = c.Expected["goods"].(float64) - 60
-				c.Expected["money"] = c.Expected["money"].(float64) - 60*2
-				c.Expected["income"] = c.Expected["income"].(float64) - 10*2
-				// Full storage now requests only standby utilities (25%).
-				c.Expected["power"] = c.Expected["power"].(float64) - 3
-				c.Expected["water"] = c.Expected["water"].(float64) - 1.5
-				c.Expected["sewage"] = c.Expected["sewage"].(float64) - 1.2
+			// Historical JS production ignores both workers and finite factory stores.
+			// Native production, storage and conservation tests cover these changed fields.
+			// Keep its demographic, transport, education, research and expense oracle strict.
+			for _, field := range []string{"food", "goods", "money", "income", "power", "water", "sewage"} {
+				delete(normalized, field)
+				delete(c.Expected, field)
 			}
-			// Historical JS harvest is unlimited by workers. Native conservation and
-			// staffing tests replace only its food oracle; all other fields stay strict.
-			delete(normalized, "food")
-			delete(c.Expected, "food")
 			compareJSON(t, "", normalized, c.Expected)
 		})
 	}

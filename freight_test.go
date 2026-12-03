@@ -32,6 +32,12 @@ func freightCity(t *testing.T) *World {
 	}
 	put(t, w, 24, 65, "freightTerminal")
 	put(t, w, 54, 65, "freightTerminal")
+	// An established workforce supplies the cargo under test.
+	for x := 26; x <= 35; x++ {
+		put(t, w, x, 63, "home")
+		w.Tiles[63*Size+x].Pop = 20
+	}
+	w.Population = 200
 	a := Analyze(w)
 	if !a.Status[65*Size+24].Active || !a.Status[65*Size+54].Active || len(a.Lines) != 0 {
 		t.Fatal("freight should operate without creating a passenger line")

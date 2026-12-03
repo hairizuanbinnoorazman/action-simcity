@@ -60,6 +60,9 @@ func TestWorldDimensionsKeepGeometryAndSimulationSeparate(t *testing.T) {
 			}
 			// Geometry fixture: initial food is staged at this colony's actual border entry.
 			w.FoodStocks = []GoodsStock{{y*size + size - 1, "border", w.Food}}
+			// Existing local factory stock isolates delivery geometry from new-town staffing.
+			w.GoodsStocks = []GoodsStock{{factory, "factory", 3}}
+			w.Goods = 3
 			Step(w)
 			if w.Population != 4 || w.Last.Transport.Served != 2 || w.Last.Goods.Delivered != 3 {
 				t.Fatalf("deep city did not operate: pop=%d transport=%+v goods=%+v", w.Population, w.Last.Transport, w.Last.Goods)

@@ -3,7 +3,7 @@ package main
 import "testing"
 
 func TestFactoryLoadFollowsOutputAndKeepsMonthlyTiming(t *testing.T) {
-	w := starter(t)
+	w := staffedFactoryCity(t)
 	factory := 63*Size + 23
 	put(t, w, 26, 63, "bulldoze")
 	w.Goods = 0

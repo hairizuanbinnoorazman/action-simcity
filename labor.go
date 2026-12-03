@@ -592,3 +592,39 @@ func StepLaborAndUnrest(w *World, a *Analysis, transport *TransportReport, civic
 	programCost := float64(w.PolicyPrograms["training"] + w.PolicyPrograms["relief"] + w.PolicyPrograms["cleanAir"])
 	return rep, damageCost + programCost
 }
+
+type laborAssignments struct {
+	Positions map[int]map[string]int
+	Employed  map[int]map[string]int
+}
+
+// One beginning-of-month allocation supplies every production sector.
+func planProductionStaff(w *World, a *Analysis, workspace *transportWorkspace) (*laborAssignments, *TransportReport) {
+	var transport *TransportReport
+	assignments := &laborAssignments{}
+	active := false
+	for i, st := range a.Status {
+		kind := w.TileAt(i).Building
+		if st.Active && (kind == "farm" || kind == "factory") {
+			active = true
+			break
+		}
+	}
+	if active && a.Population > 0 {
+		transport, _ = planTransport(w, a, false, nil, workspace)
+		education := 0.0
+		if w.Last.Civic != nil {
+			education = w.Last.Civic.MeanEducation
+		}
+		computeLaborWithAssignments(w, a, transport, education, assignments)
+	}
+	return assignments, transport
+}
+
+func (s *laborAssignments) fraction(component int, sector string) float64 {
+	positions := s.Positions[component][sector]
+	if positions <= 0 {
+		return 0
+	}
+	return math.Min(1, float64(s.Employed[component][sector])/float64(positions))
+}

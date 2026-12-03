@@ -5,10 +5,6 @@ import (
 	"math"
 )
 
-type laborAssignments struct {
-	Positions map[int]map[string]int
-	Employed  map[int]map[string]int
-}
 type FarmHarvest struct {
 	Required  int     `json:"required"`
 	Staff     float64 `json:"staff"`
@@ -23,29 +19,22 @@ type FarmHarvest struct {
 // district's assigned staff proportionally. This is pooled staffing, not named
 // worker-to-building assignment or an additional set of commuter trips.
 func planFarmHarvest(w *World, a *Analysis, workspace *transportWorkspace) (map[int]FarmHarvest, int, *TransportReport) {
+	assignments, transport := planProductionStaff(w, a, workspace)
+	farms, workers := farmHarvestWithStaff(w, a, assignments)
+	return farms, workers, transport
+}
+func farmHarvestWithStaff(w *World, a *Analysis, assignments *laborAssignments) (map[int]FarmHarvest, int) {
 	var farms map[int]FarmHarvest
-	active := false
 	for i, st := range a.Status {
 		if w.TileAt(i).Building == "farm" {
 			if farms == nil {
 				farms = map[int]FarmHarvest{}
 			}
 			farms[i] = FarmHarvest{Required: BuildingJobs(w, w.TileAt(i)), Potential: 24, Reason: st.Reason}
-			active = active || st.Active
 		}
 	}
 	if farms == nil {
-		return nil, 0, nil
-	}
-	var transport *TransportReport
-	assignments := &laborAssignments{}
-	if active && a.Population > 0 {
-		transport, _ = planTransport(w, a, false, nil, workspace)
-		education := 0.0
-		if w.Last.Civic != nil {
-			education = w.Last.Civic.MeanEducation
-		}
-		computeLaborWithAssignments(w, a, transport, education, assignments)
+		return nil, 0
 	}
 	workers := 0
 	for _, sectors := range assignments.Employed {
@@ -54,10 +43,7 @@ func planFarmHarvest(w *World, a *Analysis, workspace *transportWorkspace) (map[
 	for i, f := range farms {
 		st := a.Status[i]
 		if st.Active {
-			positions := assignments.Positions[st.Component]["agriculture"]
-			if positions > 0 {
-				f.Factor = math.Min(1, float64(assignments.Employed[st.Component]["agriculture"])/float64(positions))
-			}
+			f.Factor = assignments.fraction(st.Component, "agriculture")
 			f.Staff = float64(f.Required) * f.Factor
 			f.Produced = f.Potential * f.Factor
 			switch {
@@ -71,8 +57,9 @@ func planFarmHarvest(w *World, a *Analysis, workspace *transportWorkspace) (map[
 		}
 		farms[i] = f
 	}
-	return farms, workers, transport
+	return farms, workers
 }
+
 func validateFarmHarvest(w *World, r *FoodReport) error {
 	if r.Farms == nil {
 		if r.HarvestWorkers != 0 {

@@ -16,12 +16,20 @@ type FactoryStorage struct {
 	EmissionFactor float64 `json:"emissionFactor"`
 	Reason         string  `json:"reason"`
 }
+type FactoryStaffing struct {
+	Required     int     `json:"required"`
+	Staff        float64 `json:"staff"`
+	Factor       float64 `json:"factor"`
+	LaborBlocked float64 `json:"laborBlocked"`
+}
+
 type FactoryProduction struct {
-	Before    float64 `json:"before"`
-	Capacity  float64 `json:"capacity"`
-	Potential float64 `json:"potential"`
-	Produced  float64 `json:"produced"`
-	Blocked   float64 `json:"blocked"`
+	Staffing  *FactoryStaffing `json:"staffing,omitempty"`
+	Before    float64          `json:"before"`
+	Capacity  float64          `json:"capacity"`
+	Potential float64          `json:"potential"`
+	Produced  float64          `json:"produced"`
+	Blocked   float64          `json:"blocked"`
 }
 
 func factoryStocks(w *World) map[int]float64 {
@@ -82,11 +90,25 @@ func validateFactoryProduction(w *World, production map[int]FactoryProduction) e
 	if len(production) > w.CellCount() {
 		return fmt.Errorf("too many factory production records")
 	}
+	total := 0.0
 	for i, p := range production {
+		total += p.Produced
+		staffed := p.Potential
+		laborBlocked := 0.0
+		if s := p.Staffing; s != nil {
+			if s.Required != int(p.Capacity/60)*JobCount(w, "factory") || !finite(s.Staff) || !finite(s.Factor) || !finite(s.LaborBlocked) || !nonnegative(s.Staff, s.Factor, s.LaborBlocked) || s.Factor > 1 || math.Abs(s.Staff-float64(s.Required)*s.Factor) > 1e-7 || math.Abs(s.LaborBlocked-p.Potential*(1-s.Factor)) > 1e-7 {
+				return fmt.Errorf("invalid factory staffing")
+			}
+			staffed *= s.Factor
+			laborBlocked = s.LaborBlocked
+		}
 		level := p.Capacity / 60
-		if !w.validTile(i) || !nonnegative(p.Before, p.Capacity, p.Potential, p.Produced, p.Blocked) || p.Before > 1e12 || level < 1 || level > 3 || level != math.Floor(level) || (p.Potential != 10*level && p.Potential != 14*level) || math.Abs(p.Potential-p.Produced-p.Blocked) > 1e-7 || math.Abs(p.Produced-math.Min(p.Potential, math.Max(0, p.Capacity-p.Before))) > 1e-7 {
+		if !w.validTile(i) || !nonnegative(p.Before, p.Capacity, p.Potential, p.Produced, p.Blocked) || p.Before > 1e12 || level < 1 || level > 3 || level != math.Floor(level) || (p.Potential != 10*level && p.Potential != 14*level) || math.Abs(p.Potential-p.Produced-p.Blocked-laborBlocked) > 1e-7 || math.Abs(p.Produced-math.Min(staffed, math.Max(0, p.Capacity-p.Before))) > 1e-7 {
 			return fmt.Errorf("invalid factory production record")
 		}
+	}
+	if production != nil && math.Abs(total-w.Last.GoodsProduction) > 1e-6 {
+		return fmt.Errorf("factory output does not reconcile")
 	}
 	return nil
 }

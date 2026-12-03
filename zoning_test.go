@@ -253,7 +253,10 @@ func TestZoningDensityUpgradesScaleRealSystems(t *testing.T) {
 	closeNumber(t, power, 8)
 	closeNumber(t, water, 4)
 	Step(w)
-	closeNumber(t, w.Last.GoodsProduction, 28)
+	closeNumber(t, w.Last.Goods.Factories[factory].Potential, 28)
+	if w.Last.GoodsProduction <= 0 || w.Last.GoodsProduction > 28 {
+		t.Fatal("invalid staffed density-two output")
+	}
 	if err := ValidateWorld(w); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +348,10 @@ func TestZoningDensityThreeRequiresRealEducationAndResearch(t *testing.T) {
 		t.Fatal("density 3 jobs wrong")
 	}
 	Step(w)
-	closeNumber(t, w.Last.GoodsProduction, 42)
+	closeNumber(t, w.Last.Goods.Factories[factory].Potential, 42)
+	if w.Last.GoodsProduction <= 0 || w.Last.GoodsProduction > 42 {
+		t.Fatal("invalid staffed density-three output")
+	}
 	if err := ValidateWorld(w); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +404,8 @@ func TestZoningCommandsAndConstructionSurviveRestart(t *testing.T) {
 		t.Fatal("restart duplicated or lost private construction")
 	}
 	doCommand(t, e, Command{Type: "step"})
-	closeNumber(t, stateOf(t, e).World.Last.GoodsProduction, 10)
+	closeNumber(t, stateOf(t, e).World.Last.GoodsProduction, 0)
+	closeNumber(t, stateOf(t, e).World.Last.Goods.Factories[at].Staffing.Staff, 0)
 }
 
 func TestZoningProjectionProtectsExistingUtilityCustomers(t *testing.T) {
